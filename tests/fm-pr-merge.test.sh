@@ -295,9 +295,18 @@ case "${1:-} ${2:-}" in
       exit 1
     fi
     case " $* " in
-      *statusCheckRollup*) cat "$FM_TEST_GH_CHECKS" ;;
+      *statusCheckRollup*)
+        checks=$FM_TEST_GH_CHECKS
+        [ ! -f "${FM_TEST_GH_UPDATE_DONE:-}" ] || [ ! -f "$checks-after-update" ] || checks=$checks-after-update
+        cat "$checks"
+        printf 'head\t%s\n' "$(cat "$FM_TEST_GH_CHECKS-head" 2>/dev/null || cat "$FM_TEST_GH_HEAD")"
+        ;;
       *isInMergeQueue*) cat "$FM_TEST_GH_OUTCOME" ;;
-      *baseRefName*) cat "$FM_TEST_GH_BASE" ;;
+      *baseRefName*)
+        base=$FM_TEST_GH_BASE
+        [ ! -f "${FM_TEST_GH_UPDATE_DONE:-}" ] || [ ! -f "$base-after-update" ] || base=$base-after-update
+        cat "$base"
+        ;;
       *) cat "$FM_TEST_GH_OUTCOME" ;;
     esac
     exit 0
@@ -4402,6 +4411,55 @@ test_github_updated_head_failure_refuses_without_waiting_for_pending() {
   pass "fm-pr-merge refuses failed updated checks immediately while other checks are pending"
 }
 
+test_github_update_branch_rejudges_base_and_required_checks() {
+  local case_dir rc scenario reason old_head new_head
+  old_head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  new_head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  for scenario in green missing retargeted stale-rollup; do
+    case_dir=$(make_case "github-behind-rejudge-$scenario")
+    mkdir -p "$case_dir/wt"
+    add_gh_mocks "$case_dir" "$old_head"
+    write_required_checks "$case_dir" 'e2e-tests*'
+    write_github_checks "$case_dir" e2e-tests-1=COMPLETED/SUCCESS
+    cp "$case_dir/github-checks" "$case_dir/github-checks-after-update"
+    jq '.mergeStateStatus = "BEHIND"' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+    mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+    jq --arg head "$new_head" '.mergeStateStatus = "CLEAN" | .headRefOid = $head' \
+      "$case_dir/github-view.json" > "$case_dir/github-view-after-update.json"
+    printf '%s\n' "$new_head" > "$case_dir/github-head-after-update"
+    case "$scenario" in
+      missing)
+        printf 'more=false\n' > "$case_dir/github-checks-after-update"
+        reason='e2e-tests* is missing'
+        ;;
+      retargeted)
+        printf 'other\n' > "$case_dir/github-base-after-update"
+        reason='targets base branch other, but this merge expected main'
+        ;;
+      stale-rollup)
+        printf '%s\n' "$old_head" > "$case_dir/github-checks-head"
+        reason="the status checks were not read at head $new_head"
+        ;;
+    esac
+    set +e
+    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/6191 \
+      --update-branch --expect-base main > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    assert_grep '/pulls/6191/update-branch' "$case_dir/gh.log" \
+      "github-behind-rejudge-$scenario: the branch was not updated"
+    if [ "$scenario" = green ]; then
+      expect_code 0 "$rc" "github-behind-rejudge-green: a green updated head should merge: $(cat "$case_dir/stderr")"
+      assert_logged_gh_merge "$case_dir" 6191 example/repo --squash
+    else
+      expect_code 1 "$rc" "github-behind-rejudge-$scenario: the updated head must be judged again"
+      assert_grep "$reason" "$case_dir/stderr" "github-behind-rejudge-$scenario: missing the refusal reason"
+      assert_no_grep 'pr merge' "$case_dir/gh.log" "github-behind-rejudge-$scenario: merged anyway"
+    fi
+  done
+  pass "fm-pr-merge judges the expected base and required checks again on the updated head"
+}
+
 test_github_behind_updates_and_rechecks_before_merge() {
   local case_dir rc old_head new_head
   old_head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -5993,6 +6051,7 @@ test_github_behind_update_requires_opt_in_and_passing_guards
 test_github_behind_update_keeps_expected_head_pin
 test_github_updated_head_failure_refuses_without_waiting_for_pending
 test_github_behind_updates_and_rechecks_before_merge
+test_github_update_branch_rejudges_base_and_required_checks
 test_github_red_checks_refuse_and_allow_red_waives_named
 test_github_draft_or_unreadable_draft_state_refuses
 test_superseded_failed_check_run_no_longer_refuses

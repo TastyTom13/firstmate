@@ -131,12 +131,6 @@
 # and a `## Captain's intent` line opening with a Captain label or address
 # through the helpers below. Other mentions of `--intent` point here rather than
 # restating the rule.
-# An optional fourth argument is the integration branch this task is based on
-# (bin/fm-spawn.sh --base). When it is given, a "Base branch: <branch>" line
-# follows the delivery-contract line, so the worker rebases onto, and raises its
-# PR against, the branch the task actually started from rather than assuming the
-# default branch. It is omitted entirely for the ordinary default-branch task, so
-# that block stays byte-identical.
 # The two PR-raising modes also tell the worker to follow its done line with
 # "paused: awaiting merge of PR {url}", so the wait for a merge is a declared
 # external wait rather than an idle pane the watcher escalates as stale.

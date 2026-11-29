@@ -598,6 +598,8 @@ Blank lines and lines starting with `#` are ignored.
 
 The merge is refused, with one line naming each offending check, when any listed name matches nothing in the rollup, matches a check that is still pending, or matches a check whose conclusion is anything but SUCCESS, so a SKIPPED shard refuses exactly like a failed one.
 A glob refuses when any of the checks it matches is not SUCCESS.
+The list is judged again immediately before the merge, against the exact head being merged.
+A head that `--update-branch` has just created is therefore refused until its own listed checks are SUCCESS; run the merge again once they are.
 The refusal is a status fact about the pull request, not a merge-authority question, so a project's standing `yolo` posture does not bypass it.
 A rollup that cannot be read refuses rather than merging with the check quietly skipped, and a GitLab merge request with a non-empty list refuses because only GitHub's rollup is read.
 An absent or empty list reads nothing and leaves the merge exactly as it was.

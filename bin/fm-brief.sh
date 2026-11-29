@@ -78,15 +78,6 @@
 #                the configured merge authority approves, firstmate merges to local main
 # no-mistakes-prod-only is a registry policy, not a task mode; resolve it to one of
 # the three concrete modes at intake before calling this script.
-# --base <branch> is the integration branch bin/fm-spawn.sh was given for the same
-# task. Pass it only when the task is NOT based on the project's default branch:
-# the generated ship brief then records a "Base branch: <branch>" line next to its
-# delivery contract, so the worker rebases onto and raises its PR against that
-# branch instead of assuming the default one, and its Setup section names the
-# branch its worktree actually starts on. This script cannot resolve a project's
-# default branch from the caller-supplied repo string, so the caller decides when
-# the base differs. It is refused on scout and secondmate scaffolds. Omitted, the
-# generated brief is byte-identical to what it was before the flag existed.
 # --ui marks the task as UI-touching. The generated ship brief then carries a
 # screenshot pre-flight rule: capture each changed view at viewport widths
 # 375, 768 and 1440 under docs/evidence/<task-id>/ and cite those paths in the

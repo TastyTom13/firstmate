@@ -231,9 +231,11 @@
 # misreported as a failed merge.
 #
 # --expect-base <branch>, given between the URL and any '--' separator, is the
-# branch this task was meant to land on (bin/fm-spawn.sh --base records it as
-# base= in the task's own metadata). It is read from the forge BEFORE any merge
-# command runs, and a base that differs refuses the merge and prints both
+# branch this task was meant to land on (bin/fm-spawn.sh --base-branch, or its
+# --base alias, records it as base_branch= in the task's own metadata). It is
+# read from the forge BEFORE any merge command runs, and for a GitHub pull
+# request again immediately before the merge itself, after any --update-branch
+# wait. A base that differs refuses the merge and prints both
 # branches, so a unit of work built for an integration branch cannot be merged
 # into the default branch by mistake. The observed base is recorded as
 # pr_base=<branch> in the task metadata this script already writes through
@@ -250,8 +252,10 @@
 # path in the task's own metadata. One check name per line; a name may be an
 # exact job name or a shell glob such as e2e-tests* so matrix shards match.
 # Blank lines and lines starting with '#' are ignored. The head's status
-# rollup is read from the forge BEFORE any merge command runs, and the merge
-# is refused with one line naming every offending check when any name matches
+# rollup is read from the forge BEFORE any merge command runs, and again
+# immediately before the merge itself, bound to the exact head being merged, so
+# a head created by --update-branch or a late push is judged on its own checks.
+# The merge is refused with one line naming every offending check when any name matches
 # nothing in the rollup, matches a check that is still pending, or matches a
 # check whose conclusion is anything but SUCCESS (SKIPPED included). The
 # refusal is a status fact, not a merge-authority question, so a project's
@@ -1958,7 +1962,8 @@ required_checks_list() {
 
 # One live read of the head commit's status rollup. Each context becomes one
 # line: check<TAB>name<TAB>status<TAB>conclusion for a check run, and
-# status<TAB>context<TAB>state<TAB> for a commit status; a "more=" line says
+# status<TAB>context<TAB>state<TAB> for a commit status; a head<TAB>oid line
+# names the commit the rollup belongs to, and a "more=" line says
 # whether a page was left unread, which refuses rather than judging half a
 # rollup. Sets FM_PR_GITHUB_CHECKS on success.
 FM_PR_GITHUB_CHECKS=
@@ -1970,10 +1975,12 @@ github_read_checks() {
   fi
   # shellcheck disable=SC2016  # GraphQL variables are literal query syntax.
   if ! lines=$(gh api graphql \
-    -f query='query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}}}}' \
+    -f query='query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}}}}' \
     -F "owner=$PR_OWNER" -F "repo=$PR_REPO" -F "number=$PR_NUMBER" \
-    --jq '.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup as $r
+    --jq '.data.repository.pullRequest.commits.nodes[0].commit as $c
+      | $c.statusCheckRollup as $r
       | "more=" + (($r.contexts.pageInfo.hasNextPage // false) | tostring),
+        "head\t" + ($c.oid // ""),
         (($r.contexts.nodes // [])[]
           | if .__typename == "CheckRun"
             then "check\t" + (.name // "") + "\t" + (.status // "") + "\t" + (.conclusion // "")
@@ -2006,6 +2013,16 @@ github_verify_required_checks() {
     return 1
   fi
   github_read_checks || return 1
+  if [ -n "$FM_PR_MERGE_HEAD" ]; then
+    case $'\n'"$FM_PR_GITHUB_CHECKS"$'\n' in
+      *$'\n'"head"$'\t'"$FM_PR_MERGE_HEAD"$'\n'*) ;;
+      *)
+        printf 'error: refusing to merge %s: the status checks were not read at head %s, so its required checks could not be judged; nothing was merged\n' \
+          "$URL" "$FM_PR_MERGE_HEAD" >&2
+        return 1
+        ;;
+    esac
+  fi
   while IFS= read -r pattern; do
     [ -n "$pattern" ] || continue
     matched=false
@@ -2045,15 +2062,17 @@ REQUIRED
   fi
 }
 
-if [ "$EXPECT_BASE_SET" -eq 1 ]; then
-  read_pr_base || exit 1
+verify_expected_base() {
+  [ "$EXPECT_BASE_SET" -eq 1 ] || return 0
+  read_pr_base || return 1
   if [ "$FM_PR_OBSERVED_BASE" != "$EXPECT_BASE" ]; then
     printf 'error: %s targets base branch %s, but this merge expected %s; nothing was merged\n' \
       "$URL" "$FM_PR_OBSERVED_BASE" "$EXPECT_BASE" >&2
-    exit 1
+    return 1
   fi
-fi
+}
 
+verify_expected_base || exit 1
 github_verify_required_checks || exit 1
 
 # Unlike gh and glab, "tea api" reports an HTTP-level failure (a rejected or
@@ -2146,6 +2165,8 @@ case "$PROVIDER" in
       fi
       github_update_behind_branch || exit 1
     fi
+    verify_expected_base || exit 1
+    github_verify_required_checks || exit 1
     merge_status=0
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
