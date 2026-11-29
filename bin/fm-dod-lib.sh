@@ -66,7 +66,8 @@
 # this task's own state/<id>.meta, the durable record bin/fm-spawn.sh already
 # writes harness=/model=/effort= into at spawn (and refreshes on relaunch), so the
 # rendered "Built by:" PR-body line survives a worker restart without depending on
-# any runtime environment variable; omitted, no "Built by:" line is rendered.
+# any runtime environment variable; omitted, or on a forge other than none, whose
+# publishing tool the recipe's commands do not name, no "Built by:" line is rendered.
 # The optional sixth argument <base-branch> renders a "Base branch:" line for a
 # task that ships onto an integration branch rather than the default branch.
 # The optional seventh argument <done-when> is the brief's one-line runnable
@@ -565,13 +566,14 @@ EOF
 # check holds unchanged. The worker then opens or updates the PR and watches its
 # checks itself. Shaped like the gerrit block: skip flags, the shared driving
 # block, then what to do once the run passes. Callers are fm_dod_block only.
-fm_dod_manual_pr_block() {  # <branch> <forge-cli> <draft-check> <contract-suffix> <nm-base> <pr-base>
-  local branch=$1 forge_cli=$2 draft_check=$3 suffix=$4 nm_base=$5 pr_base=$6
+fm_dod_manual_pr_block() {  # <branch> <forge-cli> <draft-check> <contract-suffix> <nm-base> <pr-base> <contract-lines> <built-by>
+  local branch=$1 forge_cli=$2 draft_check=$3 suffix=$4 nm_base=$5 pr_base=$6 contract_lines=$7 built_by=$8
   cat <<EOF
 # Definition of done
 Delivery contract: mode=no-mistakes$suffix pr=manual
 Ship branch: $branch
-This project's pull-request text is written by hand: the pipeline's \`pr\` step would rewrite the title and body you write on every validated push, so **no-mistakes runs here as a validation pass that pushes the branch**, and you then open the PR yourself.
+${contract_lines:+$contract_lines
+}This project's pull-request text is written by hand: the pipeline's \`pr\` step would rewrite the title and body you write on every validated push, so **no-mistakes runs here as a validation pass that pushes the branch**, and you then open the PR yourself.
 Pass \`--skip pr,ci\` on every \`no-mistakes axi run\` for this task, and skip nothing else: \`review\`, \`test\`, \`document\`, \`lint\`, and \`push\` still run, and \`ci\` has no pipeline-opened PR to watch.
 The task is complete only when committed on your branch.
 When you believe it is complete, append \`done [at=<epoch>]: {summary}\` to the status file and stop.
@@ -582,7 +584,8 @@ EOF
   fm_nm_driving_block no-ci
   cat <<EOF
 
-When the run's outcome is passed, passed-with-skips, or passed-with-override, write the PR title and body yourself and publish them with \`$forge_cli\`:
+${built_by:+$built_by
+}When the run's outcome is passed, passed-with-skips, or passed-with-override, write the PR title and body yourself and publish them with \`$forge_cli\`:
 1. Write the PR body to a file of your own under the scratch location rule 2 names, and verify it with \`head\` before using it. Match the title and body style of the project's recent merged PRs and its contribution guide, in plain English for a reviewer who lacks your context, with no direct address, and keep any issue reference the captain's intent names.
 2. Find the PR for your branch first (\`$forge_cli pr list --head <branch>\`). If one exists, update its title and body with \`$forge_cli pr edit <number> --title '<title>' --body-file <path>\`. Otherwise open it with \`$forge_cli pr create\` from the branch the run pushed, ready for review, not a draft$pr_base.
 3. Never post a comment or review on the PR or on any other thread, and never rely on the pipeline for the PR text: it is yours on every push.
@@ -635,7 +638,7 @@ This line is this task's acceptance check: before you report it ready, run it on
 This line is this task's acceptance check: before you report done, run it and cite what it showed in the PR or change description, so the reviewer can treat it as acceptance." ;;
     esac
   fi
-  if [ -n "$meta" ]; then
+  if [ -n "$meta" ] && [ "$forge" = none ]; then
     built_by_pr="Before opening the PR, read $meta and turn its \`harness=\`, \`model=\`, and \`effort=\` fields into a trailing PR-body line \`Built by: <harness>/<model> at <effort>\` (an unset model or effort reads back as the literal \`default\`, matching how it was recorded); for example: \`awk -F= '\$1==\"harness\"{h=\$2} \$1==\"model\"{m=\$2} \$1==\"effort\"{e=\$2} END{printf \"Built by: %s/%s at %s\", h, m, e}' $meta\`. Include that exact line, on its own line, in the PR body you pass to \`gh-axi\`."
     built_by_nm="Once no-mistakes reports the PR, read $meta and turn its \`harness=\`, \`model=\`, and \`effort=\` fields into a trailing PR-body line \`Built by: <harness>/<model> at <effort>\` (an unset model or effort reads back as the literal \`default\`, matching how it was recorded); for example: \`awk -F= '\$1==\"harness\"{h=\$2} \$1==\"model\"{m=\$2} \$1==\"effort\"{e=\$2} END{printf \"Built by: %s/%s at %s\", h, m, e}' $meta\`. Append that exact line, on its own line, to the PR body before you report done, where \`<number>\` is the trailing path segment of the PR url: \`body=\$(mktemp) && gh pr view <number> --json body -q .body > \"\$body\"\`, append the \`Built by:\` line to that file, then \`gh-axi pr edit <number> --body-file \"\$body\"\`. Use a fresh \`mktemp\` path, never a fixed name like /tmp/pr-body.md: crewmates ship concurrently on one host, and a shared scratch file lets another task's body overwrite yours."
   fi
@@ -757,7 +760,7 @@ EOF
       if [ "$pr" = manual ]; then
         [ -z "$nm_base" ] || nm_base="This task's base branch is \`$base\`, not the repository default: pass \`--base-branch $base_q\` on every \`no-mistakes axi run\` that starts a run, so the pipeline rebases onto that branch, and open the PR against it with \`--base $base_q\`.
 "
-        fm_dod_manual_pr_block "$branch" "$forge_cli" "$draft_check" "$contract_forge$contract_consent" "$nm_base" "$pr_base"
+        fm_dod_manual_pr_block "$branch" "$forge_cli" "$draft_check" "$contract_forge$contract_consent" "$nm_base" "$pr_base" "$contract_lines" "$built_by_pr"
         return
       fi
       cat <<EOF

@@ -215,11 +215,12 @@
 # number with its proof, and write each bug's or rule's test failing first, then
 # passing, citing both runs in the PR body. local-only raises no PR to cite, so
 # it carries neither.
-# The same PR-raising briefs carry a "Failing CI checks" section: never rerun CI
+# The same PR-raising briefs on forge none, whose commands are GitHub's, carry a
+# "Failing CI checks" section: never rerun CI
 # or ask for a rerun; read a failing job's log once and fix a failure this branch
 # caused, declare a paused wait naming the base run URL when the same job is red
 # on the base branch, and rerun an infrastructure failure once at most before
-# pausing. local-only runs no CI on the work and carries none.
+# pausing. local-only runs no CI on the work and carries none, nor does a bound forge.
 # Ship briefs begin with a worktree-isolation assertion before the branch step.
 # Both crewmate scaffolds carry one shared rule against administering the
 # infrastructure every lane shares - the no-mistakes daemon and the worktree pool
@@ -1377,7 +1378,7 @@ fi
 # The block opens with the fixed "Delivery contract: mode=<mode>" line that
 # bin/fm-spawn.sh checks against its own explicit --mode and the project's
 # registered forge before launching.
-# A no-mistakes status protocol also says its only done line is the PR line,
+# A no-mistakes status protocol, pr=manual excepted, also says its only done line is the PR line,
 # because a prose done: before the pipeline runs is read as not done
 # (status_done_lacks_pr_url in bin/fm-classify-lib.sh).
 DONE_RULE=""
@@ -1391,7 +1392,7 @@ case "$MODE" in
   *)  # no-mistakes
     SETUP2="
 2. Run \`no-mistakes doctor\`; if it reports the repo is not initialized here, run \`no-mistakes init\`."
-    DONE_RULE="
+    [ "$PR_TEXT" = manual ] || DONE_RULE="
    On this no-mistakes task the only \`done:\` line is the PR line your Definition of done names, so start the pipeline yourself; a \`done:\` without a PR URL is read as not done."
     ;;
 esac
@@ -1441,9 +1442,10 @@ fi
 # known cause. A base-branch red that every PR inherits is a declared wait on the
 # base fix (AGENTS.md section 7 makes the base fix its own task), so the worker
 # stops instead of spending hosted minutes and runner memory on reruns. Only
-# PR-raising modes run CI on the work, so local-only carries no such section.
+# PR-raising modes run CI on the work, so local-only carries no such section, and
+# its `gh` commands are GitHub's, so a bound forge carries none either.
 CI_FAILURE_SECTION=
-if [ "$MODE" != local-only ]; then
+if [ "$MODE" != local-only ] && [ "$FORGE" = none ]; then
   IFS= read -r -d '' CI_FAILURE_SECTION <<EOF || true
 # Failing CI checks
 Never rerun CI and never ask anyone for a rerun, except the one infrastructure rerun below: rerunning a failure changes nothing when its cause is known, and every rerun spends hosted minutes and runner memory other work is waiting for.

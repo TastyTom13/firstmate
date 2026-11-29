@@ -392,7 +392,7 @@ lookup_branch_pr() { # worktree branch deadline -> url
 }
 
 enroll_new() { # deadline : enroll recorded and branch PRs not yet durably owned
-  local deadline=$1 id wt url branch default cached pid
+  local deadline=$1 id wt url branch default base cached pid
   local pids=()
   : > "$TMP/enroll.tsv"
   jq -r --slurpfile health "$TMP/health.json" '
@@ -404,7 +404,9 @@ enroll_new() { # deadline : enroll recorded and branch PRs not yet durably owned
     branch=$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null) || continue
     default=$(git -C "$wt" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
     [ "$branch" != "${default#origin/}" ] || continue
-    [ "$branch" != "$(meta_value "$STATE/$id.meta" base_branch)" ] || continue
+    base=$(meta_value "$STATE/$id.meta" base_branch)
+    [ -n "$base" ] || base=$(meta_value "$STATE/$id.meta" base)
+    [ "$branch" != "$base" ] || continue
     cached=$(jq -r --arg id "$id" --arg branch "$branch" --slurpfile owned "$TMP/owned.json" '
       .prs as $prs | .branches[$id] | select(.branch == $branch) | .url
       | select(($prs[.].final // false) | not)

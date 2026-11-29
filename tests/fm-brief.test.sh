@@ -1848,6 +1848,15 @@ test_ci_failures_are_classified_never_rerun() {
       "$mode: brief lost the known-cause rule"
   done
 
+  for mode in no-mistakes direct-PR; do
+    id="brief-ci-forgejo-$mode"
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode "$mode" --forge forgejo --done-when "fixture check passes" >/dev/null 2>&1 \
+      || fail "$mode forge=forgejo: brief should scaffold"
+    brief="$home/data/$id/brief.md"
+    assert_no_grep "# Failing CI checks" "$brief" "$mode forge=forgejo: brief sent the worker to GitHub's CI commands"
+    assert_no_grep "Built by:" "$brief" "$mode forge=forgejo: brief sent the worker to GitHub tools for attribution"
+  done
+
   id="brief-ci-local-only"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode local-only --done-when "fixture check passes" >/dev/null 2>&1 \
     || fail "local-only: brief should scaffold"

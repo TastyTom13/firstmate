@@ -373,6 +373,23 @@ test_enrolled_before_ready_and_after_cleanup_still_wake() {
   pass 'a PR enrolled before any ready report, and one kept after cleanup, both still wake'
 }
 
+test_recorded_base_branch_is_never_taken_as_the_task_branch() {
+  local home wt key
+  for key in base_branch base; do
+    home=$(new_home "recorded-$key")
+    wt="$home/copy"
+    git init -q -b release-1 "$wt"
+    git -C "$wt" remote add origin git@github.com:o/r.git
+    task "$home" early "worktree=$wt" "$key=release-1"
+    printf '12\n' > "$home/forge/branch-release-1"
+    pr "$home" 12 "$HEAD_A" "$BASE_1" true false
+    set_pr "$home" 12 '.checks = [{name:"CI Status",conclusion:"FAILURE",required:true}]'
+    arm "$home"
+    expect_silent "$home" "a PR from the base branch recorded as $key= was adopted as the task's own"
+  done
+  pass 'a task still on its recorded base branch adopts no PR from it, under either record key'
+}
+
 test_open_pr_replacing_a_closed_one_on_the_same_branch_is_discovered() {
   local home wt
   home=$(new_home replaced-pr)
@@ -1249,6 +1266,7 @@ for test_name in test_any_failure_off_still_reports_only_required_checks \
   test_replaced_cancelled_run_is_not_failing test_latest_commit_moving_between_reads_waits \
   test_other_homes_red_check_is_silent test_enrolled_before_ready_and_after_cleanup_still_wake \
   test_open_pr_replacing_a_closed_one_on_the_same_branch_is_discovered \
+  test_recorded_base_branch_is_never_taken_as_the_task_branch \
   test_green_without_reviewer_is_silent test_base_without_required_checks_counts_any_failing_check \
   test_retired_contribution_is_not_reclaimed_from_the_cached_branch \
   test_retired_contribution_is_not_reclaimed_by_a_fresh_branch_lookup \

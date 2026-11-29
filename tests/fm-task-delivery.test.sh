@@ -652,6 +652,10 @@ test_pr_manual_brief_hands_the_pr_text_to_the_worker() {
   assert_grep 'ask-user findings are never yours to answer' "$brief" "the ask-user escalation rule was lost"
   assert_no_grep 'checks-passed' "$brief" "the worker was told to wait for a return its skipped ci step never gives"
   assert_no_grep 'Pass `--skip push' "$brief" "the worker was told to skip the push the named-head rule depends on"
+  assert_no_grep 'a `done:` without a PR URL is read as not done' "$brief" \
+    "the worker was told both to report the pre-pipeline done line and never to"
+  assert_grep 'Done when: fixture check passes' "$brief" "the pr=manual contract lost its Done when line"
+  assert_grep 'Built by: <harness>/<model> at <effort>' "$brief" "the pr=manual worker was not told to attribute the PR"
 
   FM_HOME="$home" "$BRIEF" pr-manual-b3 proj --done-when "fixture check passes" --mode no-mistakes --pr manual --base-branch release/2 >/dev/null \
     || fail "a pr=manual brief with a base branch should scaffold"
@@ -700,7 +704,7 @@ EOF
   status=$?
   [ "$status" -ne 0 ] || fail "a pr=manual project launched on a brief that records no pr token"
   assert_contains "$out" "PR-text mismatch for pr-manual-a1" "the refusal did not name the drift it caught"
-  assert_contains "$out" "fm-brief.sh pr-manual-a1 proj --mode no-mistakes --pr manual" \
+  assert_contains "$out" "fm-brief.sh pr-manual-a1 proj --mode no-mistakes --pr manual --done-when '<its Done when check>'" \
     "the refusal did not print a re-scaffold command that can actually run"
   assert_absent "$home/state/pr-manual-a1.meta" "the refused spawn still recorded a task"
 
@@ -787,7 +791,8 @@ STUB
   rm "$home/data/$id/brief.md"
   FM_HOME="$home" "$BRIEF" "$id" proj --done-when "fixture check passes" --mode no-mistakes --pr manual >/dev/null 2>&1 \
     || fail "ordinary pr=manual ship brief generation should succeed"
-  awk '/^# Definition of done$/ { emit=1 } emit' "$home/data/$id/brief.md" > "$TMP_ROOT/pr-manual-promote/brief-dod"
+  awk '/^# Definition of done$/ { emit=1 } emit && !/^Done when: fixture check passes$/ && !/^This line is this task.s acceptance check: /' \
+    "$home/data/$id/brief.md" > "$TMP_ROOT/pr-manual-promote/brief-dod"
   awk '/^# Definition of done$/ { emit=1 } emit' "$payload" > "$TMP_ROOT/pr-manual-promote/delivered-dod"
   cmp -s "$TMP_ROOT/pr-manual-promote/brief-dod" "$TMP_ROOT/pr-manual-promote/delivered-dod" \
     || fail "promotion and ordinary brief generation delivered different pr=manual contracts"
