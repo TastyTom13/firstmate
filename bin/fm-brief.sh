@@ -1404,12 +1404,17 @@ DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CO
 # renders only for a task firstmate marked --ui; its fixed path and viewports mean
 # the reviewer has nothing left to ask for.
 EVIDENCE_RULES=
+UI_EVIDENCE_EXCEPTION=
 if [ "$MODE" != local-only ]; then
   EVIDENCE_RULES='
 9. Acceptance: number each criterion; the PR body cites each number with its proof.
 10. For each bug or rule, write the failing test first, show it red, then green, and cite both in the PR body.'
-  [ "$UI" -eq 0 ] || EVIDENCE_RULES="$EVIDENCE_RULES"'
+  if [ "$UI" -eq 1 ]; then
+    EVIDENCE_RULES="$EVIDENCE_RULES"'
 11. This task touches the UI: before you report the work done, save a screenshot of each changed view at viewport widths 375, 768 and 1440 under `docs/evidence/'"$ID"'/`, and cite those paths in the PR body.'
+    UI_EVIDENCE_EXCEPTION='
+   The one exception is any UI screenshots under `docs/evidence/'"$ID"'/`, which you commit in this worktree.'
+  fi
 fi
 
 # Charter boxes: shipped work stays invisible on a project's charter unless the
@@ -1471,7 +1476,7 @@ $CONTEXT_LINE
 
 # Rules
 $RULE1
-2. Keep project edits inside this worktree; keep proof and scratch output outside it, under \`$DATA/$ID/\` or a temporary directory.
+2. Keep project edits inside this worktree; keep proof and scratch output outside it, under \`$DATA/$ID/\` or a temporary directory.$UI_EVIDENCE_EXCEPTION
    Outside the worktree, write only that task material and the status and steering-inbox records authorized below.
    Leave the worktree clean before reporting done.
 3. $FORGE_RULE_LINE

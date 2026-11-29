@@ -1881,6 +1881,8 @@ test_ui_screenshot_line_is_opt_in() {
       "$mode: --ui brief lost the fixed screenshot output path"
     assert_grep "cite those paths in the PR body" "$brief" \
       "$mode: --ui brief lost the PR-body citation requirement"
+    assert_grep "The one exception is any UI screenshots under \`docs/evidence/$id/\`, which you commit in this worktree." "$brief" \
+      "$mode: --ui brief still tells the worker to keep screenshots outside the worktree"
     assert_no_grep "EOF" "$brief" "$mode: --ui brief leaked a heredoc EOF marker"
 
     id="brief-noui-$mode"

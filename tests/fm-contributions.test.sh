@@ -1303,7 +1303,7 @@ SH
   chmod +x "$home/fakebin/gh"
   out=$(with_home "$home" "$ROOT/bin/fm-contributions.sh" poll) || fail 'slow recheck of a closed issue failed'
   [ -z "$out" ] || fail "reopened issue produced an unexpected wake: $out"
-  jq -e '.records[0].observation.state == "open"' \
+  jq -e '.records[0].observation.state == "open" and .records[0].settled == false' \
     "$home/data/filed/contributions.json" >/dev/null \
     || fail 'a reopened issue did not clear settlement after its slow recheck'
   pass 'a closed issue is rechecked after a day and resumes polling when reopened'
@@ -1380,7 +1380,7 @@ SH
   : > "$home/forge/calls"
   out=$(with_home "$home" "$ROOT/bin/fm-contributions.sh" poll) || fail 'poll failed observing a newly terminal PR'
   [ -z "$out" ] || fail "a successful confirming observation printed noise: $out"
-  jq -e '.records[0].observation.state == "merged"' \
+  jq -e '.records[0].settled == true and .records[0].observation.state == "merged"' \
     "$home/data/delivery/contributions.json" >/dev/null \
     || fail 'a newly merged PR was not settled after its confirming observation'
   : > "$home/forge/calls"
@@ -1453,7 +1453,7 @@ test_late_owner_inherits_terminal_observation() {
   [ ! -s "$home/forge/calls" ] || fail 'a late owner triggered a terminal forge read'
   jq -e --slurpfile final "$home/final.json" '
     .records[0] as $late | $final[0].records[0] as $terminal
-    | $late.error == null and $late.pending == [] and $late.notified == []
+    | $late.error == null and $late.settled == true and $late.pending == [] and $late.notified == []
     and $late.checked_at == $terminal.checked_at and $late.observation == $terminal.observation' \
     "$home/data/duplicate/contributions.json" >/dev/null \
     || fail 'a late owner did not inherit the settled terminal observation'
@@ -1476,7 +1476,7 @@ test_interrupted_multi_owner_poll_settles_every_owner() {
   [ ! -s "$home/forge/calls" ] || fail 'a known terminal URL triggered a forge read'
   jq -e --slurpfile terminal "$home/data/delivery/contributions.json" '.records[0] | .observation.state == "merged"
     and .observation == $terminal[0].records[0].observation
-    and .error == null and .checked_at == $terminal[0].records[0].checked_at
+    and .settled == true and .error == null and .checked_at == $terminal[0].records[0].checked_at
     and .pending == [{token:"evt-1"}] and .notified == ["evt-0"]' \
     "$home/data/duplicate/contributions.json" >/dev/null \
     || fail "an owner whose saved row stayed open did not converge on the known terminal observation: $(cat "$home/data/duplicate/contributions.json")"
