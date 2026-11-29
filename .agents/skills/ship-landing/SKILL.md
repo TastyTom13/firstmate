@@ -18,7 +18,7 @@ Otherwise that blocked reading is the gate working, not a stuck worker, so steer
 A `forge=external` task reports `done [at=<epoch>]: review <url> uploaded for review` instead: run `bin/fm-review-check.sh <id> <review url>` rather than `bin/fm-pr-check.sh`, which arms no merge watch, then always escalate the review URL to the captain whatever the yolo setting, because firstmate can neither observe nor perform its approval or merge.
 A direct-PR worker pushes that commit to its PR branch, and a local-only worker commits it on its ship branch.
 A no-mistakes worker re-validates it with /no-mistakes so the pipeline stays the one publisher; it never pushes from its copy.
-In no-mistakes mode the only `done:` is the PR line, so a `done:` naming no PR URL reads blocked as not done: steer that worker to start /no-mistakes.
+In no-mistakes mode, except on a `pr=manual` project, the only `done:` is the PR line, so a `done:` naming no PR URL reads blocked as not done: steer that worker to start /no-mistakes.
 Tell the captain the PR's full `https://...` URL copied from the worker's ready line, the resolved checks-green crew-state line, or the task's `pr=` metadata, a concise outcome summary, and the no-mistakes risk level when applicable.
 A captain instruction to merge is explicit authority; `yolo` is the only standing routine merge authority.
 A worker that declares a wait because its failing check is also red on the base branch is parked correctly, not stuck: never steer it to rerun or try again. The worker whose task is the fix for that base failure is the exception: it is not parked, so let it keep fixing.

@@ -754,7 +754,7 @@ test_a_long_charted_row_wraps_instead_of_clipping_in_a_browser() {
   render "$home" "$(long_charted)" >/dev/null
   probe="$home/probe.html"
   awk '{ sub(/<\/body>/, "<script>window.addEventListener(\"load\", function () { var rows = []; document.querySelectorAll(\"#bb-charted .bb-row\").forEach(function (r) { var line = function (c) { var n = r.querySelector(c); return {clipped: n.scrollWidth > n.clientWidth, height: n.getBoundingClientRect().height, lineHeight: parseFloat(getComputedStyle(n).lineHeight)}; }; rows.push({title: line(\".bb-row__title\"), sub: line(\".bb-row__sub\"), right: r.getBoundingClientRect().right}); }); var p = document.createElement(\"pre\"); p.id = \"layout-probe\"; p.textContent = JSON.stringify({rows: rows, viewport: document.documentElement.clientWidth, pageWidth: document.documentElement.scrollWidth}); document.body.appendChild(p); });</script></body>"); print }' \
-    "$home/.lavish/bearings-board.html" > "$probe"
+    "$home/data/.lavish/bearings-board.html" > "$probe"
   for width in 500 1280; do
     dom=$("$chrome" --headless=new --no-sandbox --disable-gpu --hide-scrollbars \
       --virtual-time-budget=5000 --window-size="$width,1200" --dump-dom "file://$probe" 2>/dev/null) \
