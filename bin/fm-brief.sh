@@ -246,7 +246,8 @@
 # handled/ (record, doorbell, and ladder owned by bin/fm-task-inbox-lib.sh).
 # Ship and scout scaffolds also carry, ahead of the deliverable contract: a pointer
 # to the project's CONTEXT.md when one exists; a Toolkit section naming the four
-# standard research and forge tools plus a cd-compound caution for Claude workers
+# standard research and forge tools (a forgejo or external ship brief drops the
+# GitHub one) plus a cd-compound caution for Claude workers
 # (absolute paths or `git -C <dir>` instead of `cd <dir> && ...`, since the
 # captain's Read deny rules stop Claude Code on a relative read after a cd); and
 # Reporting rules stating that "no finding" is a complete answer, that every
@@ -814,6 +815,13 @@ IFS= read -r -d '' TOOLKIT_SECTION <<'EOF' || true
 - If you are Claude, use absolute paths or `git -C <dir>` rather than a `cd <dir> && <command>` compound; the captain's Read deny rules make Claude Code stop and ask a human before any relative read after a `cd`.
 EOF
 TOOLKIT_SECTION=${TOOLKIT_SECTION%$'\n'}
+WAIT_CHECKS_EXAMPLE='`gh pr checks <pr> --watch`, '
+case "$FORGE" in
+  forgejo|external)
+    TOOLKIT_SECTION=$(printf '%s\n' "$TOOLKIT_SECTION" | grep -v '^- For GitHub repo metadata')
+    WAIT_CHECKS_EXAMPLE=
+    ;;
+esac
 
 # Reporting rules. A worker asked to review something has no licence to return
 # nothing, so it manufactures findings to look diligent; these four rules remove
@@ -1072,7 +1080,7 @@ IFS= read -r -d '' WAIT_SECTION <<EOF || true
 # Waiting
 Every turn you take resends your whole context, so a wait must cost no turns.
 After you append \`needs-decision:\` or \`blocked:\`, end your turn at once: do not check the inbox, the status file, or anything else, because the answer arrives as a terminal message that starts your next turn.
-Wait on anything external - a pipeline gate, PR checks - with ONE blocking shell command that returns when the state changes: \`no-mistakes axi run\` or \`respond\` with \`--wait\`, \`gh pr checks <pr> --watch\`, or \`until <condition>; do sleep 30; done\` for anything else.
+Wait on anything external - a pipeline gate, PR checks - with ONE blocking shell command that returns when the state changes: \`no-mistakes axi run\` or \`respond\` with \`--wait\`, ${WAIT_CHECKS_EXAMPLE}or \`until <condition>; do sleep 30; done\` for anything else.
 Never spend turns on \`sleep\` followed by a status check, and never background a command in order to poll it.
 In Claude Code that \`until\` loop in a single Bash call is the sanctioned foreground wait: when the harness refuses a sleep-then-check command and points you at backgrounding instead, reissue the wait as the loop rather than accepting the background.
 Bound that command by what your harness lets one command run: in Pi pass the bash tool a \`timeout\` of at most 2700 seconds, because Pi sets none by default; in Claude Code pass the Bash tool its maximum \`timeout\` of 600000 ms, because its default is 2 minutes; in Codex keep waiting on a still-running command with empty \`write_stdin\` polls of up to 300000 ms; elsewhere pass your shell tool its largest timeout and assume at most 10 minutes.

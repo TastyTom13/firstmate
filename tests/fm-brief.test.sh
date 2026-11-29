@@ -1823,6 +1823,30 @@ test_charter_line_check_accepts_only_one_well_formed_line() {
 # Scout dev-branch incident of October 2026 spent a month of hosted CI minutes
 # on reruns of a base-branch failure every PR had inherited. The rule renders
 # for every PR-raising ship brief and never where no CI runs on the work.
+test_non_github_forge_briefs_carry_no_github_command() {
+  local home id brief spec mode forge hits
+  home="$TMP_ROOT/non-github-forge-home"
+  mkdir -p "$home/data" "$home/config"
+  : > "$home/config/wait-no-turns"
+  printf 'Run the review tool.\n' > "$home/config/external-review.md"
+
+  for spec in no-mistakes:forgejo direct-PR:forgejo direct-PR:external; do
+    mode=${spec%:*}
+    forge=${spec#*:}
+    id="brief-nogh-$mode-$forge"
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode "$mode" --forge "$forge" --done-when "fixture check passes" >/dev/null 2>&1 \
+      || fail "$spec: brief should scaffold"
+    brief="$home/data/$id/brief.md"
+    hits=$(grep -nE '(^|[^[:alnum:]_./-])(gh|gh-axi)([^[:alnum:]_./-]|$)' "$brief") || hits=
+    [ -z "$hits" ] || fail "$spec: brief sends the worker to a GitHub command: $hits"
+    assert_no_grep "# Failing CI checks" "$brief" "$spec: brief carries GitHub's CI recipe"
+    assert_no_grep "Built by:" "$brief" "$spec: brief carries GitHub's attribution recipe"
+    assert_grep "with ONE blocking shell command" "$brief" "$spec: brief lost the blocking-wait rule"
+    assert_grep "\`WebSearch\` for discovery" "$brief" "$spec: brief lost the Toolkit"
+  done
+  pass "fm-brief.sh: forgejo and external ship briefs name no gh or gh-axi command"
+}
+
 test_ci_failures_are_classified_never_rerun() {
   local home id brief mode
   home="$TMP_ROOT/ci-failure-home"
@@ -1846,15 +1870,6 @@ test_ci_failures_are_classified_never_rerun() {
     assert_grep "rerun that job once at most" "$brief" "$mode: brief lost the infrastructure single rerun"
     assert_grep "A failure whose cause you know is never retried." "$brief" \
       "$mode: brief lost the known-cause rule"
-  done
-
-  for mode in no-mistakes direct-PR; do
-    id="brief-ci-forgejo-$mode"
-    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode "$mode" --forge forgejo --done-when "fixture check passes" >/dev/null 2>&1 \
-      || fail "$mode forge=forgejo: brief should scaffold"
-    brief="$home/data/$id/brief.md"
-    assert_no_grep "# Failing CI checks" "$brief" "$mode forge=forgejo: brief sent the worker to GitHub's CI commands"
-    assert_no_grep "Built by:" "$brief" "$mode forge=forgejo: brief sent the worker to GitHub tools for attribution"
   done
 
   id="brief-ci-local-only"
@@ -2828,6 +2843,7 @@ test_evidence_rules_render_only_where_a_pr_exists
 test_charter_boxes_section_renders_for_pr_raising_ships
 test_charter_line_check_accepts_only_one_well_formed_line
 test_ci_failures_are_classified_never_rerun
+test_non_github_forge_briefs_carry_no_github_command
 test_ui_screenshot_line_is_opt_in
 test_help_documents_the_ui_flag
 test_turn_end_and_time_lines_render_for_ship_and_scout

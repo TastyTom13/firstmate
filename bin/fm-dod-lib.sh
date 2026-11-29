@@ -62,15 +62,13 @@
 # also hold the result of a passed run. These live reads are the one check at the ready
 # decision; a later rebase or patch set on the server does not revoke an armed
 # task's done. Teardown's landed-work test remains the complete discard gate.
-# The optional fifth argument <meta-path> is the shell-quoted absolute path to
+# The optional eighth argument <meta-path> is the shell-quoted absolute path to
 # this task's own state/<id>.meta, the durable record bin/fm-spawn.sh already
 # writes harness=/model=/effort= into at spawn (and refreshes on relaunch), so the
 # rendered "Built by:" PR-body line survives a worker restart without depending on
 # any runtime environment variable; omitted, or on a forge other than none, whose
 # publishing tool the recipe's commands do not name, no "Built by:" line is rendered.
-# The optional sixth argument <base-branch> renders a "Base branch:" line for a
-# task that ships onto an integration branch rather than the default branch.
-# The optional seventh argument <done-when> is the brief's one-line runnable
+# The optional ninth argument <done-when> is the brief's one-line runnable
 # finish check (bin/fm-brief.sh --done-when owns where Firstmate supplies it):
 # the block repeats it as a "Done when:" line under the contract lines and names
 # it as the task's acceptance check, to be run and cited where the work is
@@ -85,8 +83,8 @@
 # bin/fm-project-mode.sh's header owns what the registry binding means, and this
 # file owns what each forge changes for a WORKER (docs/gerrit-forge-integration.md
 # is the gerrit design and docs/external-review-forge.md the external one). In
-# the Definition of done, forgejo changes only the CLI a direct-PR worker opens
-# its pull request with: tea instead of gh-axi. A forge composes with
+# the Definition of done, forgejo names tea instead of gh-axi for the direct-PR
+# open and the draft read-back, and renders no "Built by:" line. A forge composes with
 # the two modes that publish and is refused on local-only, which publishes
 # nothing. On gerrit the worker publishes one squashed change with
 # `gerrit-axi publish --squash` instead of opening a pull request: direct-PR does
