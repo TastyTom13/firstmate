@@ -72,8 +72,13 @@
 # budget refusal; a killed retry retains the genuine failure that caused it.
 # HTTP 5xx, 429, secondary-rate-limit 403, connection, DNS and TLS failures are
 # retried once when that bound still has time. Other failures are reported
-# immediately, including a 404, which is how a lost login reads on a private
-# repository. A pull observation has three
+# immediately by the read, including a 404, which is how a lost login reads on a
+# private repository.
+# Beside that per-read retry, a failed observation of any cause is retried once
+# as a whole, after FM_CONTRIBUTIONS_RETRY_DELAY seconds (default 2), when more
+# than that delay remains in the budget; only the retry's failure is recorded,
+# and a retry cut short by the budget stays silent like any other budget refusal.
+# A pull observation has three
 # dependent waves: core, six independent reads (seven when FM_CONTRIBUTIONS_REPLY_AGE
 # is set), then the closing head read;
 # an issue has two waves. Before starting a URL, poll reserves the smaller of
@@ -84,7 +89,8 @@
 # and consume no rotation slots.
 # A deliberately smaller configured budget remains bounded and may be
 # unmeasured, rather than being mislabeled unavailable. Each distinct supported
-# URL is attempted at most once per poll and its observation applied to every owner.
+# URL is attempted at most once per poll, plus the one retry above, and its
+# observation applied to every owner.
 # A supported URL's final observation applies
 # to every owner without another forge read. When the budget refuses a read
 # mid-observation, that URL's records stay untouched and the poll moves to the
@@ -207,6 +213,8 @@ else
   REPLY_AGE=0
 fi
 case "$BUDGET" in ''|*[!0-9]*) fail 'invalid poll budget' ;; esac
+RETRY_DELAY=${FM_CONTRIBUTIONS_RETRY_DELAY:-2}
+case "$RETRY_DELAY" in ''|*[!0-9]*) fail 'invalid retry delay' ;; esac
 [ "$BUDGET" -ge 1 ] && [ "$BUDGET" -le 25 ] || fail 'poll budget must be 1..25 seconds'
 CHECK_TIMEOUT=${FM_CHECK_TIMEOUT:-30}
 case "$CHECK_TIMEOUT" in ''|*[!0-9]*|0) CHECK_TIMEOUT=30 ;; esac
@@ -699,6 +707,12 @@ poll() {
     url=${row[0]}
     observed=0
     observe "$url" || observed=$?
+    if [ "$observed" -ne 0 ] && [ "$BUDGET_EXHAUSTED" -eq 0 ] \
+      && [ $((DEADLINE - $(date +%s))) -gt "$RETRY_DELAY" ]; then
+      sleep "$RETRY_DELAY"
+      observed=0
+      observe "$url" || observed=$?
+    fi
     [ "$BUDGET_EXHAUSTED" -eq 0 ] || continue
     why='no failing step recorded'
     [ ! -s "$TMP/why" ] || IFS= read -r why < "$TMP/why"

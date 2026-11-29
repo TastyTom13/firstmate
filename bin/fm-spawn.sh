@@ -202,10 +202,11 @@
 #   canonical socket, outside any home's state/) through the projected layout
 #   mutation, releasing it before worktree allocation, remaining spawn setup,
 #   and agent launch. On contention a create makes one bounded attempt and falls back
-#   to the ordinary flat layout before any projection mutation. A resume refuses
-#   by default on the same contention (it does not degrade flat; a concurrent
-#   resume is a hard failure). Pass --herdr-resume-lock-wait to opt that
-#   resume into waiting for the lock instead, so two concurrent recoveries
+#   to the ordinary flat layout before any projection mutation. A resume waits
+#   by default for a bounded 60 seconds of polls, enough to outlast a peer
+#   spawn, and then refuses (it does not degrade flat; a concurrent resume is
+#   a hard failure). Pass --herdr-resume-lock-wait to opt that
+#   resume into waiting without that bound, so a longer queue of recoveries
 #   can serialize and each still replace its own exact husk. The flag acts
 #   only on that fresh ship or scout spawn path: --relaunch reuses the
 #   recorded endpoint without taking this lock, so the flag has no effect
@@ -1737,6 +1738,7 @@ HERDR_PROJECTION_ABORT_TASK_PANE=
 HERDR_PROJECTION_ABORT_SEEDED_PANE=
 HERDR_PRESENTATION_ORDER_LOCK=
 HERDR_PRESENTATION_ORDER_LOCK_HELD=0
+HERDR_PRESENTATION_RECOVERY_LOCK_ATTEMPTS=600
 SPAWN_TASK_LOCK=
 SPAWN_TASK_LOCK_HELD=0
 SPAWN_CONTROL_LOCK=
@@ -2109,10 +2111,11 @@ trap spawn_abort_cleanup EXIT
 # is required so secondmate and primary spawns serialize against the same
 # session without writing any other home's state directory.
 #
-# Default mode is one BOUNDED attempt. A clean create uses that default and
-# falls back to the ordinary flat layout on contention. An exact resume also
-# defaults to the bounded attempt and hard-refuses on contention (it does not
-# degrade flat). Passing mode `wait` makes this call WAIT for the lock instead
+# <budget> is a count of 0.1s polls, 50 by default. A clean create uses that
+# default and falls back to the ordinary flat layout on contention. An exact
+# resume passes HERDR_PRESENTATION_RECOVERY_LOCK_ATTEMPTS and hard-refuses when
+# that runs out (it does not degrade flat). Passing budget `wait` makes this
+# call WAIT for the lock instead
 # (`fm_lock_acquire_wait`, the same unbounded-wait idiom this file already uses
 # for its other fleet-shared locks). Only the recovery path under the explicit
 # --herdr-resume-lock-wait opt-in passes `wait`, so unbounded blocking on a
@@ -2120,17 +2123,17 @@ trap spawn_abort_cleanup EXIT
 # Dead-owner reclaim inside `fm_lock_try_acquire` still bounds a wait against a
 # holder that crashed mid-hold.
 spawn_herdr_presentation_order_lock_acquire() {
-  local session=${1:-} mode=${2:-} attempt lock_path
+  local session=${1:-} budget=${2:-50} attempt lock_path
   [ -n "$session" ] || session=$(fm_backend_herdr_session)
   lock_path=$(fm_backend_herdr_presentation_session_lock_path "$session") || return 1
   HERDR_PRESENTATION_ORDER_LOCK="$lock_path"
-  if [ "$mode" = wait ]; then
+  if [ "$budget" = wait ]; then
     fm_lock_acquire_wait "$HERDR_PRESENTATION_ORDER_LOCK"
     HERDR_PRESENTATION_ORDER_LOCK_HELD=1
     return 0
   fi
   attempt=0
-  while [ "$attempt" -lt 50 ]; do
+  while [ "$attempt" -lt "$budget" ]; do
     if fm_lock_try_acquire "$HERDR_PRESENTATION_ORDER_LOCK"; then
       HERDR_PRESENTATION_ORDER_LOCK_HELD=1
       return 0
@@ -5347,15 +5350,16 @@ else
           echo "error: herdr presentation recovery could not ensure its exact named session" >&2
           exit 1
         }
-        # Refuse-by-default on contention. Wait only when the caller opted in
-        # with --herdr-resume-lock-wait (see header).
+        # Bounded wait then refuse by default. Wait without a bound only when
+        # the caller opted in with --herdr-resume-lock-wait (see header).
         if [ "$HERDR_RESUME_LOCK_WAIT" = 1 ]; then
           spawn_herdr_presentation_order_lock_acquire "$HERDR_SES" wait || {
             echo "error: herdr presentation recovery could not resolve its session lock" >&2
             exit 1
           }
         else
-          spawn_herdr_presentation_order_lock_acquire "$HERDR_SES" || {
+          spawn_herdr_presentation_order_lock_acquire "$HERDR_SES" \
+            "$HERDR_PRESENTATION_RECOVERY_LOCK_ATTEMPTS" || {
             echo "error: herdr presentation recovery could not acquire its session lock; refusing a concurrent resume" >&2
             exit 1
           }

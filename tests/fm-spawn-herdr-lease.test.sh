@@ -441,6 +441,12 @@ test_default_exact_recovery_refuses_contention() {
   cp "$B/home/state/refuse-b.herdr-presentation" "$B/journal-before"
   projection_lock_holder
   : > "$D/herdr-log"
+  # Skip the poll delay so the whole default budget runs out under the holder.
+  cat > "$B/fakebin/sleep" <<'SH'
+#!/usr/bin/env bash
+[ "$*" = 0.1 ] || exec /bin/sleep "$@"
+SH
+  chmod +x "$B/fakebin/sleep"
   out=$(run_lease_spawn "$B" refuse-b); status=$?
   [ "$status" -ne 0 ] || fail "default recovery accepted actual lock contention"
   assert_contains "$out" 'could not acquire its session lock' "missing default refusal"
@@ -452,6 +458,38 @@ test_default_exact_recovery_refuses_contention() {
   projection_event released
   projection_finish
   pass "default exact recovery refuses a held session lock without projection mutations"
+}
+
+test_default_exact_recovery_outlasts_a_peer_hold() {
+  local A B D
+  make_projection_pair patient
+  projection_lock_holder
+  # Park at the hundredth 0.1s poll, twice the fresh-create budget, so the
+  # holder is released only after a default resume has proved it still waits.
+  cat > "$B/fakebin/sleep" <<'SH'
+#!/usr/bin/env bash
+[ "$*" = 0.1 ] || exec /bin/sleep "$@"
+printf '.' >> "$FM_FAKE_DIR/polls"
+if [ "$(wc -c < "$FM_FAKE_DIR/polls")" -eq 100 ]; then
+  printf 'waiting\n' > "$FM_FAKE_DIR/events"
+  read -r -t 60 _ < "$FM_FAKE_DIR/retry" || exit 1
+fi
+SH
+  chmod +x "$B/fakebin/sleep"
+  mkfifo "$D/retry"
+  exec 5<>"$D/retry"
+  projection_start "$B" patient-b
+  projection_event waiting
+  printf 'release\n' >&8
+  projection_event released
+  printf 'retry\n' >&5
+  projection_event 'allocated patient-b'
+  printf 'release\n' >&7
+  projection_event 'done patient-b 0'
+  projection_assert_replaced "$B" patient-b
+  projection_finish
+  exec 5>&-
+  pass "default exact recovery waits out a peer's session lock hold and replaces its husk"
 }
 
 test_opt_in_exact_recoveries_wait_and_replace_own_husks() {
@@ -506,6 +544,7 @@ SH
 
 test_exact_recovery_during_sibling_allocation
 test_default_exact_recovery_refuses_contention
+test_default_exact_recovery_outlasts_a_peer_hold
 test_opt_in_exact_recoveries_wait_and_replace_own_husks
 
 test_delayed_worktree_entry
