@@ -4,7 +4,7 @@
 //
 // Usage: node board-render-harness.mjs <built-board.html> [idea-to-submit...]
 // Prints one JSON document:
-//   { stats:[{n,label}], fuel:{hidden,cells:[{tone,name,pct,fill,meta}]},
+//   { stats:[{n,label}], captains_call:[text], fuel:{hidden,cells:[{tone,name,pct,fill,meta}]},
 //     usage:{hidden,sub,curves:[{name,now,bars,meta}],daily,spend,runs},
 //     underway:[{title,sub,badges}], charted:[{title,sub,badges,pickable}],
 //     landed:[title], empty, more, error,
@@ -35,12 +35,12 @@ class Node {
         this.className = this.className.split(/\s+/).filter((x) => x && x !== c).join(" ");
       },
       contains: (c) => this.className.split(/\s+/).includes(c),
-      toggle: (c, on) => {
-        const has = this.className.split(/\s+/).includes(c);
-        const want = on === undefined ? !has : on === true;
-        if (want && !has) this.classList.add(c);
-        if (!want && has) this.classList.remove(c);
-        return want;
+      toggle: (c, force) => {
+        const classes = new Set(this.className.split(/\s+/).filter(Boolean));
+        const enabled = force ?? !classes.has(c);
+        if (enabled) classes.add(c); else classes.delete(c);
+        this.className = [...classes].join(" ");
+        return enabled;
       },
     };
   }
@@ -175,6 +175,9 @@ const rowsOf = (container) =>
 
 const uw = byId.get("bb-underway") || new Node("div");
 const underway = rowsOf(uw);
+const captains_call = (byId.get("bb-call") || new Node("div")).children
+  .filter((n) => n.className.split(/\s+/).includes("bb-decision"))
+  .map((n) => n.textContent);
 
 // Recently Landed: the titles that section actually shows.
 const landed = (byId.get("bb-landed") || new Node("div")).children
@@ -301,6 +304,6 @@ const usage = {
 };
 
 process.stdout.write(JSON.stringify({
-  stats, fuel, charted, empty, more, underway, landed,
+  stats, captains_call, fuel, charted, empty, more, underway, landed,
   parkedIdeas, parkedIdeasEmpty, ideaCapture, submits, usage, error: errorText,
 }) + "\n");

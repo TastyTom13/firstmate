@@ -3,12 +3,14 @@
 # Usage: . bin/fm-env-lib.sh
 #
 # This file is the single owner of the one-key .env read: the Relay pairing
-# token (bin/fm-x-lib.sh and its callers), the optional typesafe.ai dispatch
-# key (bin/fm-dispatch-resolve.sh), and the standing mail poll budget
-# (bin/fm-mail-check.sh) resolve their values through fmx_env_get, so values in
-# $FM_HOME/.env are parsed by one rule. (bin/fm-mail.sh loads its whole .env
-# block itself under the same env-wins contract.) The value is printed to the
-# caller's command substitution only; nothing is logged.
+# token (bin/fm-x-lib.sh and its callers), dispatch provider settings,
+# optional typesafe.ai, OpenRouter, System One-host, or OpenAI dispatch keys
+# (bin/fm-dispatch-resolve.sh), and the standing mail poll budget
+# (bin/fm-mail-check.sh) resolve through fmx_env_get, so $FM_HOME/.env
+# uses one parsing rule.
+# (bin/fm-mail.sh loads its whole .env block itself under the same env-wins
+# contract.) The value is printed to the caller's command substitution only;
+# nothing is logged.
 
 # fmx_env_get <key> <file>
 # Read the value of KEY from a .env-style file: last assignment wins; tolerates a

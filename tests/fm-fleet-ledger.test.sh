@@ -17,11 +17,23 @@ make_fakebin() {  # <dir>
   fakebin=$(fm_fakebin "$1")
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+window_file="$(dirname "$0")/.spawn-window"
 case "$*" in
   *"#{pane_current_path}"*) printf '%s\n' "${FM_FAKE_PANE_PATH:-}"; exit 0 ;;
 esac
 case "${1:-}" in
   display-message) printf 'firstmate\n' ;;
+  list-windows) [ ! -s "$window_file" ] || cat "$window_file" ;;
+  new-window)
+    name=
+    previous=
+    for arg in "$@"; do
+      [ "$previous" = -n ] && name=$arg
+      previous=$arg
+    done
+    printf '%s\n' "$name" > "$window_file"
+    ;;
+  kill-window) : > "$window_file" ;;
 esac
 exit 0
 SH
@@ -83,6 +95,7 @@ run_lifecycle() {
   git -C "$WT_DIR" add landed.txt
   git -C "$WT_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' \
     commit -qm 'landed'
+  printf 'local_done_head=%s\n' "$(git -C "$WT_DIR" rev-parse HEAD)" >> "$HOME_DIR/state/$TASK.meta"
   out=$(in_home "$ROOT/bin/fm-merge-local.sh" "$TASK" 2>&1) || fail "local merge failed: $out"
   out=$(in_home "$ROOT/bin/fm-teardown.sh" "$TASK" 2>&1) || fail "teardown failed: $out"
 }
@@ -343,11 +356,11 @@ EOF
 }
 
 test_said_records_the_captain_words_with_an_id() {
-  local out first second words="$TMP_ROOT/said-words.txt"
+  local out first second words_file="$TMP_ROOT/said-words.txt"
   make_case on-said on
-  printf 'Go on "revised" ledger.\nAnd keep it\\small.\n' > "$words"
-  first=$(ledger said "$words" chat 2>&1) || fail "said failed: $first"
-  second=$(ledger said "$words" 2>&1) || fail "second said failed: $second"
+  printf 'Go on "revised" ledger.\nAnd keep it\\small.\n' > "$words_file"
+  first=$(ledger said "$words_file" chat 2>&1) || fail "said failed: $first"
+  second=$(ledger said "$words_file" 2>&1) || fail "second said failed: $second"
   case "$first" in w-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]-1) ;;
     *) fail "said printed no word id: $first" ;; esac
   case "$second" in "${first%-1}-2"|w-*-1) ;; *) fail "second word id is not the next one: $second after $first" ;; esac
@@ -402,10 +415,10 @@ EOF
 }
 
 test_new_writers_with_the_flag_absent() {
-  local out words="$TMP_ROOT/off-words.txt" leftovers
+  local out words_file="$TMP_ROOT/off-words.txt" leftovers
   make_case off-writers off
-  printf 'hello\n' > "$words"
-  out=$(ledger said "$words" 2>&1) || fail "said failed with the flag absent: $out"
+  printf 'hello\n' > "$words_file"
+  out=$(ledger said "$words_file" 2>&1) || fail "said failed with the flag absent: $out"
   assert_equals "" "$out" "said output with the flag absent"
   ledger live "$TASK" "built" >/dev/null 2>&1 || fail "live failed with the flag absent"
   ledger check "$TASK" passed c1 ok >/dev/null 2>&1 || fail "check failed with the flag absent"
