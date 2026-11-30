@@ -1,0 +1,13 @@
+$ [nm1] status line: done: implemented and committed
+  -> state: blocked · source: status-log · no-mistakes done: names no PR URL, so it is not done: the only done line on a no-mistakes ship is the PR line, so start the pipeline with /no-mistakes
+$ [nm1] status line: done: see https://github.com/o/r/issues/3
+  -> state: blocked · source: status-log · no-mistakes done: names no PR URL, so it is not done: the only done line on a no-mistakes ship is the PR line, so start the pipeline with /no-mistakes
+$ [nm1] status line: done: PR https://github.com/o/r/pull/7 checks green
+  -> state: done · source: status-log · PR https://github.com/o/r/pull/7 checks green
+$ [man1] status line: done: implemented and committed
+  -> state: done · source: status-log · implemented and committed
+$ [man1] status line: done: see https://github.com/o/r/issues/3
+  -> state: done · source: status-log · see https://github.com/o/r/issues/3
+$ [man1] status line: done: PR https://github.com/o/r/pull/7 checks green
+  -> state: done · source: status-log · PR https://github.com/o/r/pull/7 checks green
+(nm1 = no-mistakes project, man1 = no-mistakes pr=manual project)

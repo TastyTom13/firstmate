@@ -1,0 +1,48 @@
+--- hold
+man1
+recorded: task man1 has no follow-ups
+--- worker window cleaned up while the question is still open
+Run "treehouse update" to update
+
+🌳 Worktree returned to pool.
+manualrepo: already current
+teardown man1 complete (window fm-lab-upsync2-31225-4915:w3:p2, worktree <lab>/th/.treehouse/manualrepo-b040d2/1/manualrepo)
+Backlog: man1 stays open in <lab>/home/data/backlog.md, still held for the captain with its deliverable recorded. Relay the question and close it only with bin/fm-captain-hold.sh answer.
+--- backlog
+- [ ] man1 - lab man1 (kind: ship) (since 2026-11-30) (hold: fm-hold-v1:UGljayB0aGUgY29sb3Vy) (hold-kind: captain)
+  Captain hold set: 2026-11-30T00:44:51Z
+
+  Deliverable of the finished work: model=lab-model effort=default
+## Done
+- [x] ship1 - Add a readme line (kind: ship) (done 2026-11-30)
+  model=default effort=default
+--- captain answers
+answered: man1
+--- backlog
+- [x] man1 - lab man1 (kind: ship) (done 2026-11-30) (hold: fm-hold-v1:UGljayB0aGUgY29sb3Vy) (hold-kind: captain)
+  Resolution recorded by fm-captain-hold.
+  Decision digest: 61fef1f8bd76280537a73dc317bac1c99bd3403793fe785eb99e7a96926b3c36
+  Resolution mode: answered
+
+  Captain decision:
+  Use blue.
+
+  Deliverable of the finished work: model=lab-model effort=default
+
+- [x] ship1 - Add a readme line (kind: ship) (done 2026-11-30)
+  model=default effort=default
+--- fleet ledger (hold events)
+<lab>/home/state/fleet-ledger.jsonl
+<lab>/home/data/fleet-ledger.jsonl
+{"v":1,"ts":1795999499,"event":"task.cleaned_up","task":"man1"}
+--- fleet ledger files, man1 events
+# state/fleet-ledger.jsonl
+{"v":1,"ts":1795999492,"event":"task.status","task":"man1","state":"done","key":null,"text":" PR https://github.com/o/r/pull/7 checks green"}
+{"v":1,"ts":1795999492,"event":"hold.opened","task":"man1","reason":"Pick the colour","until":null}
+{"v":1,"ts":1795999499,"event":"task.cleaned_up","task":"man1"}
+{"v":1,"ts":1795999502,"event":"hold.answered","task":"man1","mode":"answered","decision":"Use blue."}
+# data/fleet-ledger.jsonl
+{"v":1,"ts":1795999492,"event":"task.status","task":"man1","state":"done","key":null,"text":" PR https://github.com/o/r/pull/7 checks green"}
+{"v":1,"ts":1795999492,"event":"hold.opened","task":"man1","reason":"Pick the colour","until":null}
+{"v":1,"ts":1795999499,"event":"task.cleaned_up","task":"man1"}
+{"v":1,"ts":1795999502,"event":"hold.answered","task":"man1","mode":"answered","decision":"Use blue."}

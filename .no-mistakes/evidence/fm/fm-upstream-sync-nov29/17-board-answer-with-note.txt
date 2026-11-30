@@ -1,0 +1,19 @@
+--- real capture from the browser (answer plus typed note)
+pick-colour	green	Pick the button colour -> green
+prompts[2]{uid,prompt,selector,tag,text}:
+  "1","Captain's Call answer - Pick the button colour: green\n\nContext data:\n{\n  \"schema\": \"fm-bearings-answer.v1\
+  "",Also keep the border thin.,"",message,Freeform message
+next_step: "Apply the requested changes to <worktree>/.
+dom_snapshot: "uid=2 body \"bearings 1 NEED YOU 1 UNDERWAY 0 LANDED RECENTLY 0 CHARTED NEXT CAPTAIN'S CALL 1\"\n  uid=3 
+--- same real answer rewritten into Lavish list form (hand-converted, not emitted by this lavish-axi run)
+prompts[2]:
+  - uid: "1"
+    prompt: "Captain's Call answer - Pick the button colour: green\n\nContext data:\n{\n  \"schema\"
+    selector: "div#bb-call > div > div > form"
+    tag: "choice"
+    text: "Pick the button colour -> green"
+  - uid: ""
+    prompt: "Also keep the border thin."
+    selector: ""
+$ fm-procevent-lavish.sh answers
+pick-colour	green	Pick the button colour -> green

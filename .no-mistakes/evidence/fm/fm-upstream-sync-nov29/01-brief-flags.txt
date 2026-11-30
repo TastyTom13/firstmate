@@ -1,0 +1,39 @@
+$ fm-brief.sh a1 repo --mode no-mistakes --done-when x --base-branch integration
+scaffolded: $LAB/data/a1/brief.md (ship, mode=no-mistakes; replace {TASK} and {FIRSTMATE_SPEC})
+exit=0
+$ fm-brief.sh a2 repo --mode no-mistakes --done-when x --base integration
+scaffolded: $LAB/data/a2/brief.md (ship, mode=no-mistakes; replace {TASK} and {FIRSTMATE_SPEC})
+exit=0
+$ fm-brief.sh a3 repo --mode local-only --done-when x --base integration
+error: fm-brief.sh --base-branch: a base branch cannot ship mode=local-only, whose landing fast-forwards local main; ship no-mistakes or direct-PR, which open a pull request against the base
+exit=1
+$ fm-brief.sh a4 repo --mode no-mistakes --done-when x --base bad..name
+error: fm-brief.sh --base-branch: base branch 'bad..name' is not a valid git branch name
+exit=1
+$ fm-brief.sh a5 repo --mode no-mistakes
+error: ship and scout briefs require --done-when "<text>": one runnable check proving the task is finished (a command, a scenario, or a screen walk), or for a scout the question its report must answer
+exit=1
+$ fm-brief.sh a6 repo --mode no-mistakes --done-when x --pr manual
+scaffolded: $LAB/data/a6/brief.md (ship, mode=no-mistakes pr=manual; replace {TASK} and {FIRSTMATE_SPEC})
+exit=0
+$ fm-brief.sh a7 repo --mode no-mistakes --done-when x --ui
+scaffolded: $LAB/data/a7/brief.md (ship, mode=no-mistakes; replace {TASK} and {FIRSTMATE_SPEC})
+exit=0
+$ fm-brief.sh g1 repo --mode direct-PR --done-when x --forge gerrit
+scaffolded: $LAB/data/g1/brief.md (ship, mode=direct-PR forge=gerrit shape=squash; replace {TASK} and {FIRSTMATE_SPEC})
+exit=0
+$ fm-brief.sh g2 repo --mode no-mistakes --done-when x --forge gerrit --shape squash
+scaffolded: $LAB/data/g2/brief.md (ship, mode=no-mistakes forge=gerrit shape=squash; replace {TASK} and {FIRSTMATE_SPEC})
+exit=0
+$ fm-brief.sh f1 repo --mode direct-PR --done-when x --forge forgejo
+scaffolded: $LAB/data/f1/brief.md (ship, mode=direct-PR forge=forgejo; replace {TASK} and {FIRSTMATE_SPEC})
+exit=0
+$ fm-brief.sh f2 repo --mode no-mistakes --done-when x --forge forgejo
+scaffolded: $LAB/data/f2/brief.md (ship, mode=no-mistakes forge=forgejo; replace {TASK} and {FIRSTMATE_SPEC})
+exit=0
+$ fm-brief.sh e1 repo --mode direct-PR --done-when x --forge external
+error: forge=external needs $LAB/config/external-review.md, the worker instructions for this home's review tool (docs/configuration.md "External review tool"); without it a worker has no way to publish except a push
+exit=1
+$ fm-brief.sh s1 repo --scout --done-when why?
+scaffolded: $LAB/data/s1/brief.md (scout; replace {TASK} and {FIRSTMATE_SPEC})
+exit=0

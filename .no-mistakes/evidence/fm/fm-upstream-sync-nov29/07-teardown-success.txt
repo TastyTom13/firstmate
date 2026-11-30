@@ -1,0 +1,36 @@
+--- work landed, follow-ups recorded
+collected 1 owner-words file(s) from ship1 into <lab>/home/data/owner-notes/repo.md
+A new version of treehouse is available: v2.3.0 → v3.1.8
+Run "treehouse update" to update
+
+🌳 Worktree returned to pool.
+repo: already current
+teardown ship1 complete (window fm-lab-upsync2-31225-4915:w1:p2, worktree <lab>/th/.treehouse/repo-9c9f94/1/repo)
+Backlog: ship1 is closed in <lab>/home/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+--- owner notes collected
+# Owner notes: repo
+
+The captain's own words on repo, verbatim, collected from Firstmate tasks at cleanup and from dated entries of data/captain.md.
+Entries are appended in collection order and their words are never edited; bin/fm-owner-notes.sh place adds where each one went.
+
+## 2026-11-30 - ship1
+<!-- fm-owner-notes task=ship1 file=captain-notes-2026-11-30.md sha256=be86d56fcec73f996bb1ec32338ba627649ee26f705dece21f665192f41d2491 -->
+Source: captain-notes-2026-11-30.md
+
+# Captain notes
+"Keep the readme short." Done.
+--- backlog
+# Backlog
+
+## In flight
+- [ ] man1 - lab man1 (kind: ship) (since 2026-11-30)
+- [ ] nm1 - lab nm1 (kind: ship) (since 2026-11-30)
+## Queued
+## Done
+- [x] ship1 - Add a readme line (kind: ship) (done 2026-11-30)
+  model=default effort=default
+--- task state left
+none
+--- herdr panes left
+w2:p2
+w3:p2

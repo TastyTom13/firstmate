@@ -1,0 +1,61 @@
+Targeted test files, run one at a time (tests/<name>.test.sh)
+fm-brief rc=0 secs=44 ok=67 notok=0
+fm-dod-lib rc=0 secs=17 ok=38 notok=0
+fm-pr-merge rc=0 secs=695 ok=163 notok=0
+fm-captain-hold-lifecycle rc=0 secs=372 ok=42 notok=0
+fm-captain-hold-teardown rc=0 secs=551 ok=29 notok=0
+fm-fleet-ledger rc=0 secs=35 ok=17 notok=0
+fm-contributions rc=unrecorded ok=88 notok=0
+fm-bearings-board-render rc=0 secs=72 ok=35 notok=0
+fm-spawn-pi-node rc=0 secs=19 ok=8 notok=0
+fm-spawn-free-lane rc=0 secs=26 ok=9 notok=0
+fm-watch-thresholds rc=0 secs=3 ok=7 notok=0
+fm-context-budget rc=0 secs=6 ok=21 notok=0
+fm-chrome-bridge-sweep rc=0 secs=18 ok=9 notok=0
+fm-watch-triage-pause rc=142 secs=601 ok=45 notok=0
+fm-spawn-pool-base-freshen rc=0 secs=217 ok=38 notok=0
+fm-pr-health rc=0 secs=153 ok=48 notok=0
+fm-bearings-board rc=0 secs=57 ok=20 notok=0
+fm-turnend-guard rc=0 secs=120 ok=98 notok=0
+DONE
+note: fm-contributions exit code unrecorded because the first runner was stopped to reorder; its log ran through the last case with no 'not ok'.
+note: fm-watch-triage-pause was cut by the 600s wrapper timer (rc=142) after 45 passing cases and no failing case; the remaining cases did not run.
+
+Selected passing cases:
+ok - a declared pause is absorbed on first sight, then re-surfaced as a recheck past the threshold, never wedge-escalated
+ok - a declared pause outranks an active run-step: absorbed on the long cadence, never wedge-escalated
+ok - contribution polling resolves the keyring token once and exports it only in memory
+ok - a record that turns terminal settles after one confirming observation and is never polled again
+ok - fm-pr-merge refuses a base that differs from --expect-base, before merging
+ok - fm-pr-merge consumes --expect-base without disturbing the forge arguments
+ok - fm-pr-merge rejects a malformed --expect-base before doing anything
+ok - fm-pr-merge without --expect-base reads no base and records none
+--- fm-spawn-pi-node
+ok - an absent config/pi-node leaves the pi launch command exactly as it was
+ok - a valid config/pi-node runs the resolved pi path under the configured node
+ok - config/pi-node naming a missing path refuses before any launch command
+ok - config/pi-node naming a non-executable file refuses before any launch command
+ok - a relative config/pi-node path refuses before any launch command
+ok - config/pi-node naming a directory refuses before any launch command
+ok - comment lines, blank lines, and surrounding whitespace do not break config/pi-node
+ok - a raw launch command is neither refused nor rewritten by config/pi-node
+--- fm-spawn-free-lane
+ok - a paid pi model spawns exactly as before, with no free-lane probing at all
+ok - a free-lane model refuses before any launch command when the launcher is not installed
+ok - a launcher that is not shaped like a generated av-inject launcher refuses
+ok - a free-lane model refuses fast, naming the missing vault key, when it is absent from the vault
+ok - an unblessed launcher refuses within the bounded probe window instead of hanging the spawn
+ok - a blessed launcher with its key present wraps the real pi launch through --exec
+ok - a secondmate pinned to a free-lane model is wrapped through the blessed launcher
+ok - a raw launch command is neither wrapped nor refused by the free-lane path
+ok - an unreadable lane table refuses instead of launching a possible free-lane model unwrapped
+--- fm-chrome-bridge-sweep
+ok - task mode selects only the bridge owned by that worktree
+ok - task apply retires the owned bridge, MCP, and Chrome descendants
+ok - global mode requires records and protects live owners
+ok - startup summary is concise and actionable
+ok - the ownership watcher stops when the task record is removed
+ok - the ownership watcher stops when its state directory is removed
+ok - fixture-root watcher reap uses path boundaries
+ok - the ownership watcher stops when the task worktree is removed
+ok - the ownership watcher stops at its deadline

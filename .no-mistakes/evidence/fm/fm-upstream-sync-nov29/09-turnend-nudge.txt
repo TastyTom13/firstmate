@@ -1,0 +1,10 @@
+--- turn-end guard, idle primary, context 350k tokens
+context 350k tokens, 70% of the 500k window (CLAUDE_CODE_AUTO_COMPACT_WINDOW), 70% of the 500k budget - suggest /stow now
+exit=2
+--- same session, same step again
+exit=0
+--- stow guard without config/stow-guard
+exit=0
+--- adversarial: stow guard once opted in (proves the off state above is the switch)
+{"decision":"block","reason":"fm-stow-guard: context is 350000 tokens, near auto-compaction. Run the /stow skill now (full pass), then continue the turn you were in."}
+exit=0

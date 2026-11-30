@@ -1,0 +1,26 @@
+--- review-diff, task record has base_branch=integration
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+diff base: origin/integration
+ README.md | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/README.md b/README.md
+index ce01362..1f71346 100644
+--- a/README.md
++++ b/README.md
+@@ -1 +1,2 @@
+ hello
++late-change
+--- review-diff, legacy task record has only base=integration
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+diff base: origin/integration
+ README.md | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/README.md b/README.md
+index ce01362..1f71346 100644
+--- a/README.md
++++ b/README.md
+@@ -1 +1,2 @@
+ hello
++late-change

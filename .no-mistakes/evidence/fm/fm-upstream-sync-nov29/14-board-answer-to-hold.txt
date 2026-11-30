@@ -1,0 +1,20 @@
+--- captured browser result
+session:
+  file: <worktree>/.fmv-lab/data/.lavish/bearings-board.html
+  status: feedback
+prompts[1]{uid,prompt,selector,tag,text}:
+  "1","Captain's Call answer - Pick the button colour: blue\n\nContext data:\n{\n  \"schema\": \"fm-bearings-answer.v1\",\n  \"question\": \"pick-colour\",\n  \"selection\": \"blue\",\n  \"note\": \"\
+next_step: "Apply the requested changes to <worktree>/.fmv-lab/data/.lavish/bearings-board.html. Do not respond to the user just yet. I
+dom_snapshot: "uid=2 body \"bearings 1 NEED YOU 1 UNDERWAY 0 LANDED RECENTLY 0 CHARTED NEXT CAPTAIN'S CALL 1\"\n  uid=3 header \"bearings\"\n    uid=4 div \"bearings\"\n      uid=5 span \"bearings\"\n
+--- backlog after the click
+- [x] pick-colour - Pick the button colour (repo: repo) (kind: captain) (done 2026-11-30) (hold: fm-hold-v1:UGljayB0aGUgYnV0dG9uIGNvbG91cg==) (hold-kind: captain)
+  Resolution recorded by fm-captain-hold.
+  Decision digest: f4a78e30f324d0c97f3a94736acab4c66019a292920ede7def6df859df3f3955
+  Resolution mode: answered
+
+  Captain decision:
+  Captain answered this call through the captured result lavish-386593f549ab5d5c sequence 1.
+  Task: pick-colour
+  Answer: blue
+  Answer as shown to the captain: Pick the button colour -> blue
+

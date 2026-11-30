@@ -1,0 +1,14 @@
+--- teardown with an unpushed late commit
+REFUSED: worktree <lab>/th/.treehouse/repo-9c9f94/1/repo has work not on any remote and not landed.
+unpushed commits:
+773b23d late worker change
+Push the branch, land its PR, or get the captain's explicit OK to discard, then --force.
+worktree still there: 773b23d late worker change
+--- teardown with an uncommitted late edit
+REFUSED: worktree <lab>/th/.treehouse/repo-9c9f94/1/repo has uncommitted changes.
+uncommitted changes present (includes tracked edits)
+Commit them (or get the captain's explicit OK to discard, then --force).
+ M README.md
+--- work landed, but no follow-ups record
+REFUSED: task ship1 has not recorded its follow-ups.
+Have the worker write each one as a line in <lab>/home/data/ship1/follow-ups.md, or record that there are none with: <worktree>/bin/fm-followups.sh ship1 --none

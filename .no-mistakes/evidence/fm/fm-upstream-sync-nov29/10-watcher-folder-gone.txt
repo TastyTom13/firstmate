@@ -1,0 +1,6 @@
+watcher running before delete: yes; lock: $LAB/w/state/.watch.lock
+deleted state folder
+watcher exited rc=1 after ~1s
+watcher: exiting - state directory no longer exists: <lab>/w/state
+--- lock wait when its folder is gone
+returned rc=1

@@ -1,0 +1,23 @@
+== g1: lines naming gh / gh-axi
+134:- For GitHub repo metadata and all GitHub work - issues, pull requests, checks, releases - prefer `gh-axi` over either browse tool.
+180:There is no pull request, no `gh-axi` call, and no forge CI result to report: a human reviewer approves and submits the change on the server, and firstmate relays that outcome.
+== g2: lines naming gh / gh-axi
+138:- For GitHub repo metadata and all GitHub work - issues, pull requests, checks, releases - prefer `gh-axi` over either browse tool.
+235:There is no pull request, no `gh-axi` call, and no forge CI result to report: a human reviewer approves and submits the change on the server, and firstmate relays that outcome.
+== f1: lines naming gh / gh-axi
+== f2: lines naming gh / gh-axi
+== a1: done/PR-URL rules
+11:Done when: x
+50:   On this no-mistakes task the only `done:` line is the PR line your Definition of done names, so start the pipeline yourself; a `done:` without a PR URL is read as not done.
+183:Done when: x
+190:The only `done:` line on this task is the CI-ready PR line below; a `done:` without a PR URL is read as not done.
+230:After /no-mistakes reports CI green (the CI-ready return point - do not wait for it to keep monitoring in the background until merge), read the PR back from the forge and confirm it is not a draft (`gh-axi pr view <number>` must print `draft: no`, where <n
+== a6: done/PR-URL rules
+11:Done when: x
+181:Done when: x
+232:Then read the PR back from the forge and confirm it is not a draft (`gh-axi pr view <number>` must print `draft: no`, where <number> is the PR number from your PR URL); if it is a draft, mark it ready with `gh-axi pr ready <number>`.
+== a7 --ui: outside-worktree rule and screenshot rule
+33:   The one exception is any UI screenshots under `docs/evidence/a7/`, which you commit in this worktree.
+95:11. This task touches the UI: before you report the work done, save a screenshot of each changed view at viewport widths 375, 768 and 1440 under `docs/evidence/a7/`, and cite those paths in the PR body.
+== wait-no-turns text without config/wait-no-turns:
+0

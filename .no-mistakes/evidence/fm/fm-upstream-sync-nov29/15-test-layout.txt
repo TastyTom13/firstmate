@@ -1,0 +1,15 @@
+$ bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=371 parallel=27 parallel_max_ms=1243475 parallel_imbalance_ms=213 parallel_unhinted=0 serial=328 serial_shards=20 serial_unhinted=5 serial_max_ms=940120 serial_budget_ms=900000 herdr=16
+exit=0
+split files named *-<n>.test.sh: 0
+tests/fm-supervision-host-attended-live-e2e.test.sh
+tests/fm-supervision-host-drain.test.sh
+tests/fm-supervision-host-herdr-live-e2e.test.sh
+tests/fm-supervision-host-hook.test.sh
+tests/fm-supervision-host-live-e2e.test.sh
+tests/fm-supervision-host-park.test.sh
+tests/fm-supervision-host.test.sh
+tests/fm-watch-triage-busy.test.sh
+tests/fm-watch-triage-pause.test.sh
+tests/fm-watch-triage-wedge-defer.test.sh
+tests/fm-watch-triage.test.sh
