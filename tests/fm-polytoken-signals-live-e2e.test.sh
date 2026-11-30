@@ -225,6 +225,7 @@ pass "$VERSION: fm-control exit stops the real worker and the backend reads it d
 
 printf '# Polytoken guard report\nNo unresolved decisions.\n' > "$H/data/$ID/report.md"
 "$ROOT/bin/fm-captain-hold.sh" complete "$ID" --none >/dev/null || fail "could not complete the lab report inventory"
+fm_test_followups_none "$META"
 "$ROOT/bin/fm-teardown.sh" "$ID" > "$LAB/teardown.log" 2>&1 \
   || fail "fm-teardown failed: $(cat "$LAB/teardown.log")"
 [ ! -e "$META" ] || fail "teardown retained the lab task metadata"

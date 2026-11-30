@@ -6,10 +6,11 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 unset FM_HERDR_LAB_FLEET_SESSION
-export HOME=/home/test
 unset XDG_CONFIG_HOME
 
+# Make the fixture root before faking HOME: fm_test_tmproot needs a real one.
 TMP_ROOT=$(fm_test_tmproot fm-herdr-lab)
+export HOME=/home/test
 FAKEBIN=$(fm_fakebin "$TMP_ROOT")
 FAKE_STATE="$TMP_ROOT/herdr-state"
 FAKE_LOG="$TMP_ROOT/herdr.log"

@@ -46,7 +46,7 @@ export default function(pi) {
 `);
 
 const receipt = join(lab, "receipt.json");
-const child = spawn(pi, ["--mode", "rpc", "--approve", "--offline", "--no-mcp", "--no-context-files", "--no-skills",
+const child = spawn(pi, ["--mode", "rpc", "--approve", "--offline", "--no-context-files", "--no-skills",
   "--no-prompt-templates", "--no-extensions", "-e", join(repo, "probe.ts"), "-e", join(repo, ".pi/extensions/fm-primary-read-repetition.ts"),
   "--model", "read-guard-probe/scripted", "--thinking", "off"], {
   cwd: repo, detached: true, stdio: ["pipe", "pipe", "pipe"],
