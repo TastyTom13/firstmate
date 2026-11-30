@@ -651,7 +651,9 @@ test_pr_manual_brief_hands_the_pr_text_to_the_worker() {
   assert_grep 'is one the /no-mistakes run pushed' "$brief" "the named-head rule was lost"
   assert_grep 'ask-user findings are never yours to answer' "$brief" "the ask-user escalation rule was lost"
   assert_no_grep 'checks-passed' "$brief" "the worker was told to wait for a return its skipped ci step never gives"
+  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_no_grep 'Pass `--skip push' "$brief" "the worker was told to skip the push the named-head rule depends on"
+  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_no_grep 'a `done:` without a PR URL is read as not done' "$brief" \
     "the worker was told both to report the pre-pipeline done line and never to"
   assert_grep 'Done when: fixture check passes' "$brief" "the pr=manual contract lost its Done when line"

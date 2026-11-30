@@ -815,6 +815,7 @@ IFS= read -r -d '' TOOLKIT_SECTION <<'EOF' || true
 - If you are Claude, use absolute paths or `git -C <dir>` rather than a `cd <dir> && <command>` compound; the captain's Read deny rules make Claude Code stop and ask a human before any relative read after a `cd`.
 EOF
 TOOLKIT_SECTION=${TOOLKIT_SECTION%$'\n'}
+# shellcheck disable=SC2016  # single quotes are deliberate: the backticks are literal brief text.
 WAIT_CHECKS_EXAMPLE='`gh pr checks <pr> --watch`, '
 case "$FORGE" in
   forgejo|external)
