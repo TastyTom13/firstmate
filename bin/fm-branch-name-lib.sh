@@ -2,11 +2,10 @@
 # Single owner of the branch-name shape Firstmate accepts from an operator.
 # Usage: . bin/fm-branch-name-lib.sh
 #
-# Three callers hand an operator-supplied branch name straight to git or to a
-# forge, and two of them also persist it into private task metadata:
-#   - bin/fm-spawn.sh --base <branch>       resolves origin/<branch> and records base=
-#   - bin/fm-brief.sh --base <branch>       records it in the generated ship brief
-#   - bin/fm-pr-merge.sh --expect-base <branch>  compares it with the forge's own base
+# bin/fm-pr-merge.sh compares the --expect-base <branch> an operator supplies
+# with the forge's own base, and persists that base into private task metadata.
+# bin/fm-spawn.sh and bin/fm-brief.sh --base-branch are validated by
+# bin/fm-dod-lib.sh's fm_base_branch_valid instead.
 # The accepted shape is a deliberately conservative subset of what
 # git check-ref-format would allow, because git is not required to be present to
 # reject an input and a name that survives this predicate must also be safe to

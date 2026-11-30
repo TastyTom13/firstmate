@@ -14,8 +14,9 @@
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> --done-when <check> [--base <branch>] [--branch-prefix <prefix>] [--charter <path>] [--forge <none|gerrit> [--shape squash]] [--ui] [--design] [--visual --surface <decks|scout|website|email>] [--pasted-file <path>] [--herdr-lab] [--env-file <path>[:<dest>]]
-#        fm-brief.sh <task-id> <repo-name> --scout --done-when <question> [--design] [--visual --surface <decks|scout|website|email>] [--pasted-file <path>] [--herdr-lab] [--env-file <path>[:<dest>]]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> --done-when <check> [--base-branch <branch>] [--branch-prefix <prefix>] [--charter <path>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--ui] [--design] [--visual --surface <decks|scout|website|email>] [--pasted-file <path>] [--herdr-lab] [--env-file <path>[:<dest>]]
+#        fm-brief.sh <task-id> <repo-name> --scout --done-when <question> [--base-branch <branch>] [--design] [--visual --surface <decks|scout|website|email>] [--pasted-file <path>] [--herdr-lab] [--env-file <path>[:<dest>]]
+#   --base <branch> is an accepted older spelling of --base-branch.
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
 #   data/<task-id>/report.md (no branch, no push, no PR) and the worktree is scratch.
@@ -77,15 +78,6 @@
 #                the configured merge authority approves, firstmate merges to local main
 # no-mistakes-prod-only is a registry policy, not a task mode; resolve it to one of
 # the three concrete modes at intake before calling this script.
-# --base <branch> is the integration branch bin/fm-spawn.sh was given for the same
-# task. Pass it only when the task is NOT based on the project's default branch:
-# the generated ship brief then records a "Base branch: <branch>" line next to its
-# delivery contract, so the worker rebases onto and raises its PR against that
-# branch instead of assuming the default one, and its Setup section names the
-# branch its worktree actually starts on. This script cannot resolve a project's
-# default branch from the caller-supplied repo string, so the caller decides when
-# the base differs. It is refused on scout and secondmate scaffolds. Omitted, the
-# generated brief is byte-identical to what it was before the flag existed.
 # --ui marks the task as UI-touching. The generated ship brief then carries a
 # screenshot pre-flight rule: capture each changed view at viewport widths
 # 375, 768 and 1440 under docs/evidence/<task-id>/ and cite those paths in the
@@ -166,40 +158,75 @@
 # standing per-project preference, and firstmate resolves it per task at intake
 # and passes the explicit flag. Refused on --scout and --secondmate: a scout
 # makes no branch and a charter is not a delivery contract.
+# --base-branch <branch> starts the task from origin's <branch> instead of the
+# repository default, for work that belongs on a named integration, feature, or
+# release branch. It writes a "Base branch: <branch>" line under `# Setup`, which
+# bin/fm-spawn.sh requires to agree with the same --base-branch it is passed to
+# choose the copy's starting point, and a ship's
+# Definition of done then targets that branch with its pull request.
+# bin/fm-dod-lib.sh's fm_base_branch_valid owns which deliveries accept one.
+# Refused on --secondmate.
 # --forge names the project's forge, defaults to none, and is orthogonal to --mode
 # exactly as the registry's `forge=` token is. It is the captain's confirmed
 # registry binding, read from data/projects.md at intake and passed here; this
 # script never infers a forge and never looks the binding up, and bin/fm-spawn.sh
 # refuses a brief whose forge disagrees with the registry. bin/fm-project-mode.sh's
-# header owns what the binding means, and bin/fm-dod-lib.sh owns what `gerrit`
-# changes for the worker. A forge on --mode local-only is refused, because that
-# mode publishes nothing.
+# header owns what the binding means, and bin/fm-dod-lib.sh owns what `gerrit`,
+# `forgejo`, and `external` change in the Definition of done. On `forgejo` this
+# script also names tea instead of gh-axi in the ship brief's forge-CLI rule, and
+# on `external` that rule names no forge CLI, because the home's review tool is
+# the only publishing tool. A forge on --mode local-only is refused, because that
+# mode publishes nothing, and `external` also refuses no-mistakes.
+# --pr names who writes the pull request's title and body, defaults to auto, and
+# is the explicit task-side form of the registry's `pr=manual` token exactly as
+# --forge is of `forge=`: read from data/projects.md at intake and passed here,
+# never looked up or inferred, and bin/fm-spawn.sh refuses a brief that
+# disagrees with the registry. `manual` renders a no-mistakes brief whose worker
+# writes the PR text itself with the pipeline's pr and ci steps skipped, and
+# records " pr=manual" on the Delivery contract line. bin/fm-dod-lib.sh's
+# fm_pr_text_valid owns where it is accepted: no-mistakes with no forge only.
 # --shape names how a forge=gerrit task is published, and only `squash` - one
 # change - is accepted: `stack` is refused until a stack can be watched by its
 # membership pinned when its watch is armed, because the merge watch follows one
 # change.
 # It defaults to squash on gerrit and is refused without it.
+# --upstream-consent <host>/<owner>/<repo> records the captain's one-off
+# approval for this one task to publish to that repository when it is
+# firstmate's own upstream. It renders as an `upstream-consent=` token on the
+# Delivery contract line, bin/fm-spawn.sh checks it against this home's role
+# authority and records it in the task record, and bin/fm-promote.sh honors it
+# the same way. Ship-only: a scout publishes nothing and a charter is not a
+# delivery contract.
+# --project <dir> is the task's project directory, used to detect when a ship
+# brief would publish to firstmate's own repository: for such a task this
+# scaffold refuses a publishing mode that the home's role or recorded consent
+# does not authorize, before the contract exists. Pass it on every ship
+# scaffold so detection does not depend on the caller recognizing the repo;
+# bin/fm-spawn.sh repeats the check at launch regardless.
 # The generated ship brief records the chosen mode as a fixed machine-readable
 # "Delivery contract: mode=<mode>" line, followed by " forge=gerrit shape=squash"
-# on that forge. bin/fm-spawn.sh reads that line and refuses to launch a ship task
-# whose explicit --mode or registered forge disagrees, so an adjusted brief and the
-# recorded task metadata cannot drift apart.
+# on Gerrit, " forge=forgejo" on Forgejo, or " forge=external" on an external
+# review tool, then " pr=manual" when the worker owns the PR text. bin/fm-spawn.sh reads that line and
+# refuses to launch a ship task whose explicit --mode or registered forge
+# disagrees, so an adjusted brief and the recorded task metadata cannot drift
+# apart.
 # Every PR-raising ship brief carries two evidence rules next to the other
 # standing rules: number the acceptance criteria so the PR body can cite each
 # number with its proof, and write each bug's or rule's test failing first, then
 # passing, citing both runs in the PR body. local-only raises no PR to cite, so
 # it carries neither.
-# The same PR-raising briefs carry a "Failing CI checks" section: never rerun CI
+# The same PR-raising briefs on forge none, whose commands are GitHub's, carry a
+# "Failing CI checks" section: never rerun CI
 # or ask for a rerun; read a failing job's log once and fix a failure this branch
 # caused, declare a paused wait naming the base run URL when the same job is red
 # on the base branch, and rerun an infrastructure failure once at most before
-# pausing. local-only runs no CI on the work and carries none.
+# pausing. local-only runs no CI on the work and carries none, nor does a bound forge.
 # Ship briefs begin with a worktree-isolation assertion before the branch step.
 # Both crewmate scaffolds carry one shared rule against administering the
 # infrastructure every lane shares - the no-mistakes daemon and the worktree pool
 # their own slot came from - so ship and scout cannot drift apart. A secondmate
 # charter omits it: that home allocates and returns slots for its own crewmates.
-# --mode, --forge, and --shape are refused on scout and secondmate scaffolds: a
+# --mode, --forge, --shape, and --pr are refused on scout and secondmate scaffolds: a
 # scout's deliverable is a report rather than a merge, and a charter is not a
 # delivery contract.
 # There is no --yolo flag here. The worker never owns merge decisions, so yolo is
@@ -219,7 +246,8 @@
 # handled/ (record, doorbell, and ladder owned by bin/fm-task-inbox-lib.sh).
 # Ship and scout scaffolds also carry, ahead of the deliverable contract: a pointer
 # to the project's CONTEXT.md when one exists; a Toolkit section naming the four
-# standard research and forge tools plus a cd-compound caution for Claude workers
+# standard research and forge tools (a forgejo or external ship brief drops the
+# GitHub one) plus a cd-compound caution for Claude workers
 # (absolute paths or `git -C <dir>` instead of `cd <dir> && ...`, since the
 # captain's Read deny rules stop Claude Code on a relative read after a cd); and
 # Reporting rules stating that "no finding" is a complete answer, that every
@@ -305,6 +333,8 @@ esac
 . "$SCRIPT_DIR/fm-branch-name-lib.sh"
 # shellcheck source=bin/fm-pasted-content-lib.sh
 . "$SCRIPT_DIR/fm-pasted-content-lib.sh"
+# shellcheck source=bin/fm-role-lib.sh
+. "$SCRIPT_DIR/fm-role-lib.sh"
 PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
 IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
    Use \`$PAUSED_VERB: {why}\` - distinct from \`blocked:\` - when deliberately waiting for work or an external condition expected to clear on its own, including your own validation round.
@@ -312,7 +342,7 @@ IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
    Name what you are waiting for and what will let you resume; do not repeat the declaration on every poll.
    Do not declare active implementation or reasoning as a wait.
    Firstmate may still raise one first-sight alert; the declared wait then uses the existing long recheck cadence instead of repeated possible-wedge alarms.
-   When you know when the wait clears, include \`until <YYYY-MM-DDTHH:MMZ>\` (UTC) for a recheck at that time.
+   When you know when the wait clears, include \`until <YYYY-MM-DDTHH:MMZ>\` (UTC) for a recheck at that time; for your own background job or command with a timeout, that time is its start plus its timeout, rounded up to the minute.
    Follow the resolution rule below when the wait clears, then resume the task.
    Use \`blocked:\` when you are stuck and need help.
 EOF
@@ -355,20 +385,26 @@ PASTED_FILE=
 PASTED_FILE_SET=0
 MODE=
 MODE_SET=0
-BASE=
-BASE_SET=0
 ENV_FILE=
 ENV_FILE_SET=0
 BRANCH_PREFIX=fm/
 BRANCH_PREFIX_SET=0
 CHARTER=docs/IDEAL_STATE.md
 CHARTER_SET=0
+BASE_BRANCH=
+BASE_BRANCH_SET=0
 FORGE=none
 FORGE_SET=0
 SHAPE=
 SHAPE_SET=0
 DONE_WHEN=
 DONE_WHEN_SET=0
+PR_TEXT=auto
+PR_TEXT_SET=0
+UPSTREAM_CONSENT=
+UPSTREAM_CONSENT_SET=0
+PROJECT_DIR=
+PROJECT_DIR_SET=0
 POS=()
 want_value=
 for a in "$@"; do
@@ -378,15 +414,18 @@ for a in "$@"; do
     esac
     case "$want_value" in
       mode) MODE=$a; MODE_SET=1 ;;
-      base) BASE=$a; BASE_SET=1 ;;
       env-file) ENV_FILE=$a; ENV_FILE_SET=1 ;;
       pasted-file) PASTED_FILE=$a; PASTED_FILE_SET=1 ;;
       surface) SURFACE=$a; SURFACE_SET=1 ;;
       branch-prefix) BRANCH_PREFIX=$a; BRANCH_PREFIX_SET=1 ;;
       charter) CHARTER=$a; CHARTER_SET=1 ;;
+      base-branch) BASE_BRANCH=$a; BASE_BRANCH_SET=1 ;;
       forge) FORGE=$a; FORGE_SET=1 ;;
       shape) SHAPE=$a; SHAPE_SET=1 ;;
       done-when) DONE_WHEN=$a; DONE_WHEN_SET=1 ;;
+      pr) PR_TEXT=$a; PR_TEXT_SET=1 ;;
+      upstream-consent) UPSTREAM_CONSENT=$a; UPSTREAM_CONSENT_SET=1 ;;
+      project) PROJECT_DIR=$a; PROJECT_DIR_SET=1 ;;
       *) echo "error: internal parser state for --$want_value" >&2; exit 1 ;;
     esac
     want_value=
@@ -406,20 +445,30 @@ for a in "$@"; do
     --no-projects) NO_PROJECTS=1 ;;
     --mode) want_value=mode ;;
     --mode=*) MODE=${a#--mode=}; MODE_SET=1 ;;
-    --base) want_value=base ;;
-    --base=*) BASE=${a#--base=}; BASE_SET=1 ;;
+    # --base is the older spelling of --base-branch, kept so callers written
+    # against it (such as the cockpit's brief driver) keep working.
+    --base) want_value="base-branch" ;;
+    --base=*) BASE_BRANCH=${a#--base=}; BASE_BRANCH_SET=1 ;;
     --env-file) want_value=env-file ;;
     --env-file=*) ENV_FILE=${a#--env-file=}; ENV_FILE_SET=1 ;;
     --branch-prefix) want_value="branch-prefix" ;;
     --branch-prefix=*) BRANCH_PREFIX=${a#--branch-prefix=}; BRANCH_PREFIX_SET=1 ;;
     --charter) want_value=charter ;;
     --charter=*) CHARTER=${a#--charter=}; CHARTER_SET=1 ;;
+    --base-branch) want_value="base-branch" ;;
+    --base-branch=*) BASE_BRANCH=${a#--base-branch=}; BASE_BRANCH_SET=1 ;;
     --forge) want_value=forge ;;
     --forge=*) FORGE=${a#--forge=}; FORGE_SET=1 ;;
+    --pr) want_value="pr" ;;
+    --pr=*) PR_TEXT=${a#--pr=}; PR_TEXT_SET=1 ;;
     --shape) want_value=shape ;;
     --shape=*) SHAPE=${a#--shape=}; SHAPE_SET=1 ;;
-    --done-when) want_value=done-when ;;
+    --done-when) want_value="done-when" ;;
     --done-when=*) DONE_WHEN=${a#--done-when=}; DONE_WHEN_SET=1 ;;
+    --upstream-consent) want_value="upstream-consent" ;;
+    --upstream-consent=*) UPSTREAM_CONSENT=${a#--upstream-consent=}; UPSTREAM_CONSENT_SET=1 ;;
+    --project) want_value="project" ;;
+    --project=*) PROJECT_DIR=${a#--project=}; PROJECT_DIR_SET=1 ;;
     # yolo never reaches the worker: it is firstmate's merge authority, not a
     # brief input. Refuse it loudly so it is never silently dropped here and then
     # believed to have been recorded.
@@ -446,24 +495,6 @@ if [ "$KIND" = ship ]; then
 elif [ "$MODE_SET" -eq 1 ]; then
   echo "error: --mode applies only to ship briefs; a scout delivers a report and a secondmate charter is not a delivery contract" >&2
   exit 1
-fi
-
-# The base branch shapes the delivery contract, which only a ship brief carries.
-# A silently dropped base would hand the worker a brief that names the default
-# branch while its worktree sits on another one, so a misplaced flag is refused.
-if [ "$BASE_SET" -eq 1 ]; then
-  [ "$KIND" = ship ] || {
-    echo "error: --base applies only to ship briefs; a scout delivers a report and a secondmate charter is not a delivery contract" >&2
-    exit 1
-  }
-  fm_branch_name_valid "$BASE" || {
-    echo "error: --base must be a plain branch name such as 'integration' or 'release/2.0' (got '$BASE')" >&2
-    exit 1
-  }
-  if [ "$MODE" = local-only ]; then
-    echo "error: local-only landing is default-branch-only because bin/fm-merge-local.sh merges into the local default branch; an integration base therefore needs a PR-raising mode (no-mistakes or direct-PR)" >&2
-    exit 1
-  fi
 fi
 
 # The screenshot pre-flight tells the worker to cite its evidence in the PR body,
@@ -493,6 +524,7 @@ esac
 # typo or an impossible mode/forge pair stops here rather than reaching a worker.
 if [ "$KIND" = ship ]; then
   fm_forge_valid_for_mode "$FORGE" "$MODE" "fm-brief.sh --forge" || exit 1
+  fm_pr_text_valid "$PR_TEXT" "$MODE" "$FORGE" "fm-brief.sh --pr" || exit 1
   if [ "$FORGE" = gerrit ]; then
     [ "$SHAPE_SET" -eq 1 ] || SHAPE=squash
     case "$SHAPE" in
@@ -506,8 +538,18 @@ if [ "$KIND" = ship ]; then
     echo "error: --shape applies only with --forge gerrit, where the worker publishes the change itself" >&2
     exit 1
   fi
-elif [ "$FORGE_SET" -eq 1 ] || [ "$SHAPE_SET" -eq 1 ]; then
-  echo "error: --forge and --shape apply only to ship briefs; a scout delivers a report and a secondmate charter is not a delivery contract" >&2
+  # A Forgejo project's pull requests are handled with tea, so the ship brief's
+  # forge-CLI rule names it instead of gh-axi; an external review tool has no
+  # forge CLI at all; every other forge keeps gh-axi.
+  if [ "$FORGE" = forgejo ]; then
+    FORGE_RULE_LINE="Use tea for Forgejo operations and chrome-devtools-axi for browser operations."
+  elif [ "$FORGE" = external ]; then
+    FORGE_RULE_LINE="Publish only through the review tool your Definition of done names, and use chrome-devtools-axi for browser operations."
+  else
+    FORGE_RULE_LINE="Use the tools listed under Toolkit below for research, web pages, and GitHub."
+  fi
+elif [ "$FORGE_SET" -eq 1 ] || [ "$SHAPE_SET" -eq 1 ] || [ "$PR_TEXT_SET" -eq 1 ]; then
+  echo "error: --forge, --shape, and --pr apply only to ship briefs; a scout delivers a report and a secondmate charter is not a delivery contract" >&2
   exit 1
 fi
 # The charter path only means something where the Charter boxes section renders:
@@ -522,6 +564,53 @@ if [ "$CHARTER_SET" -eq 1 ]; then
     //*|*/../*|*'`'*|*' '*)
       echo "error: --charter must be a path relative to the worktree, without '..', spaces or backticks (got '$CHARTER')" >&2
       exit 1 ;;
+  esac
+fi
+if [ "$BASE_BRANCH_SET" -eq 1 ]; then
+  if [ "$KIND" = secondmate ] || [ -z "$BASE_BRANCH" ]; then
+    echo "error: --base-branch takes a branch name and applies only to ship and scout briefs" >&2
+    exit 1
+  fi
+  fm_base_branch_valid "$BASE_BRANCH" "$MODE" "$FORGE" "fm-brief.sh --base-branch" || exit 1
+fi
+if [ "$KIND" != ship ]; then
+  [ "$UPSTREAM_CONSENT_SET" -eq 0 ] || {
+    echo "error: --upstream-consent applies only to ship briefs; a scout publishes nothing and a charter is not a delivery contract" >&2
+    exit 1
+  }
+  [ "$PROJECT_DIR_SET" -eq 0 ] || {
+    echo "error: --project applies only to ship briefs" >&2
+    exit 1
+  }
+fi
+if [ "$UPSTREAM_CONSENT_SET" -eq 1 ]; then
+  [ -n "$UPSTREAM_CONSENT" ] || {
+    echo "error: --upstream-consent requires a non-empty <host>/<owner>/<repo> value" >&2
+    exit 1
+  }
+  fm_role_scope_valid "$UPSTREAM_CONSENT" || {
+    echo "error: --upstream-consent must be <host>/<owner>/<repo> (got '$UPSTREAM_CONSENT')" >&2
+    exit 1
+  }
+  UPSTREAM_CONSENT=$(fm_role_scope_norm "$UPSTREAM_CONSENT")
+fi
+# Self-repository pre-gate for a publishing ship brief: detectable only when
+# --project was passed, so the check runs here only then. bin/fm-spawn.sh
+# repeats it at launch with the resolved project path.
+if [ "$KIND" = ship ] && [ "$MODE" != local-only ] && [ "$PROJECT_DIR_SET" -eq 1 ]; then
+  [ -n "$PROJECT_DIR" ] || {
+    echo "error: --project requires a non-empty directory" >&2
+    exit 1
+  }
+  gate_rc=0
+  fm_role_gate_self_publish "$FM_HOME" "$CONFIG" "$PROJECT_DIR" "$FM_ROOT" "$UPSTREAM_CONSENT" || gate_rc=$?
+  case $gate_rc in
+    0 | 2) ;;
+    *)
+      echo "error: $FM_ROLE_PUB_DENIAL" >&2
+      echo "error: to let this home publish to ${FM_ROLE_PUB_TARGET:-that repository}, write 'maintainer ${FM_ROLE_PUB_TARGET:-<host>/<owner>/<repo>}' into $CONFIG/firstmate-role (docs/configuration.md \"Firstmate role\"), or pass --upstream-consent ${FM_ROLE_PUB_TARGET:-<host>/<owner>/<repo>} for this one task with the captain's explicit approval" >&2
+      exit 1
+      ;;
   esac
 fi
 ID=${POS[0]}
@@ -700,7 +789,8 @@ META_FILE=$(shell_quote "$STATE/$ID.meta")
 IFS= read -r -d '' INBOX_SECTION <<EOF || true
 # Firstmate instruction inbox
 Firstmate steers you through durable message files in $INBOX_DIR.
-When a terminal message says an instruction is waiting there - and at any natural checkpoint when you are unsure - list $INBOX_DIR/*.msg, read and act on each message in numeric order, then acknowledge each handled message by moving it: \`mv $INBOX_DIR/NNN.msg $INBOX_DIR/handled/\`.
+When a terminal message says an instruction is waiting there - and at any natural checkpoint when you are unsure - list them with \`find $INBOX_DIR -maxdepth 1 -name '*.msg' 2>/dev/null | sort -V\`, read the complete contents of each record (including its final line even when it is not newline-terminated) and act on each message in numeric order, then acknowledge each handled message by moving it: \`mv $INBOX_DIR/NNN.msg $INBOX_DIR/handled/\`.
+Prefer the format-aware \`fm_task_inbox_body\` reader from \`bin/fm-task-inbox-lib.sh\` when it is available. If you read manually, a header line \`body-terminator=1\` means the writer added exactly one synthetic final newline to terminate the record file; that marked newline is not part of the logical message body, so remove only it and preserve any intentional trailing newlines. Legacy records without that marker may end without a newline; read them through the file end.
 The move IS the acknowledgement: without it firstmate rings again and eventually treats you as stuck. An empty or absent inbox needs no action.
 EOF
 if [ -e "$CONFIG/wait-no-turns" ]; then
@@ -725,6 +815,14 @@ IFS= read -r -d '' TOOLKIT_SECTION <<'EOF' || true
 - If you are Claude, use absolute paths or `git -C <dir>` rather than a `cd <dir> && <command>` compound; the captain's Read deny rules make Claude Code stop and ask a human before any relative read after a `cd`.
 EOF
 TOOLKIT_SECTION=${TOOLKIT_SECTION%$'\n'}
+# shellcheck disable=SC2016  # single quotes are deliberate: the backticks are literal brief text.
+WAIT_CHECKS_EXAMPLE='`gh pr checks <pr> --watch`, '
+case "$FORGE" in
+  forgejo|external)
+    TOOLKIT_SECTION=$(printf '%s\n' "$TOOLKIT_SECTION" | grep -v '^- For GitHub repo metadata')
+    WAIT_CHECKS_EXAMPLE=
+    ;;
+esac
 
 # Reporting rules. A worker asked to review something has no licence to return
 # nothing, so it manufactures findings to look diligent; these four rules remove
@@ -983,7 +1081,7 @@ IFS= read -r -d '' WAIT_SECTION <<EOF || true
 # Waiting
 Every turn you take resends your whole context, so a wait must cost no turns.
 After you append \`needs-decision:\` or \`blocked:\`, end your turn at once: do not check the inbox, the status file, or anything else, because the answer arrives as a terminal message that starts your next turn.
-Wait on anything external - a pipeline gate, PR checks, a heavy-test slot - with ONE blocking shell command that returns when the state changes: \`no-mistakes axi run\` or \`respond\` with \`--wait\`, \`gh pr checks <pr> --watch\`, or \`until <condition>; do sleep 30; done\` for anything else.
+Wait on anything external - a pipeline gate, PR checks - with ONE blocking shell command that returns when the state changes: \`no-mistakes axi run\` or \`respond\` with \`--wait\`, ${WAIT_CHECKS_EXAMPLE}or \`until <condition>; do sleep 30; done\` for anything else.
 Never spend turns on \`sleep\` followed by a status check, and never background a command in order to poll it.
 In Claude Code that \`until\` loop in a single Bash call is the sanctioned foreground wait: when the harness refuses a sleep-then-check command and points you at backgrounding instead, reissue the wait as the loop rather than accepting the background.
 Bound that command by what your harness lets one command run: in Pi pass the bash tool a \`timeout\` of at most 2700 seconds, because Pi sets none by default; in Claude Code pass the Bash tool its maximum \`timeout\` of 600000 ms, because its default is 2 minutes; in Codex keep waiting on a still-running command with empty \`write_stdin\` polls of up to 300000 ms; elsewhere pass your shell tool its largest timeout and assume at most 10 minutes.
@@ -1111,7 +1209,7 @@ HERDR_SECTION=$(printf '%s\n' \
 '' \
 'For tmux-based lab primaries, `bin/fm-lab-home.sh` owns the short private socket directory; do not place `TMUX_TMPDIR` under the lab home or worktree.' \
 'Use `LAB_HOME_HELPER='"$(shell_quote "$FM_ROOT/bin/fm-lab-home.sh")"'`, then `LAB_TMUX_DIR=$("$LAB_HOME_HELPER" tmux-dir "$FM_HOME")` and launch tmux with `TMUX_TMPDIR="$LAB_TMUX_DIR"`.' \
-'Your single EXIT cleanup trap must kill only the server addressed through that `TMUX_TMPDIR`, call `"$LAB_HOME_HELPER" teardown "$FM_HOME"`, and call the Herdr teardown below; do not install a second trap that replaces either cleanup.' \
+'Your single EXIT cleanup trap must kill only that server, by its explicit socket (`tmux -S "$LAB_TMUX_DIR/tmux-$(id -u)/<socket-name>" kill-server`) and only while that socket exists, never through `TMUX_TMPDIR` alone, which silently falls back to the default tmux server once the directory is gone; it must also call `"$LAB_HOME_HELPER" teardown "$FM_HOME"` and the Herdr teardown below; do not install a second trap that replaces either cleanup.' \
 '' \
 '1. Set `HERDR_LAB_HELPER='"$HERDR_LAB_HELPER"'` and generate the session name with `HERDR_LAB_SESSION=$("$HERDR_LAB_HELPER" name '"$ID"')`.' \
 '   Install the combined EXIT cleanup before provisioning, then provision only with `"$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"`.' \
@@ -1121,11 +1219,10 @@ HERDR_SECTION=$(printf '%s\n' \
 '   It re-checks refuse-default immediately before stop and again immediately before delete, and fails closed on ambiguity.' \
 '4. If an experiment requires a deliberate mid-run session stop, use only `"$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION"`; it performs the same immediate refuse-default check.' \
 '5. Forbidden commands: direct `herdr server stop`, every other server-global operation such as `herdr server live-handoff` or reload/update operations, direct `herdr session stop`, direct `herdr session delete`, and any Herdr call scoped only by ambient or inline `HERDR_SESSION`.' \
-'6. The helper records the live default session before provisioning and verifies the identical fleet state after teardown.' \
-'   A missing, stopped, or changed default session is a hard tripwire failure, never a cleanup warning to ignore.' \
+'6. See the `bin/fm-herdr-lab.sh` header for the fleet-state tripwire and `FM_HERDR_LAB_FLEET_SESSION` rule.' \
+'   A missing, stopped, or changed fleet session is a hard tripwire failure, never a cleanup warning to ignore.' \
 '' \
-'Never bypass the helper, even for a read-only lifecycle probe or cleanup after failure.' \
-'The captain fleet uses the running `default` session.')
+'Never bypass the helper, even for a read-only lifecycle probe or cleanup after failure.')
 else
 IFS= read -r -d '' HERDR_SECTION <<'EOF' || true
 # Herdr lifecycle declaration - NOT ENABLED
@@ -1192,6 +1289,21 @@ IFS= read -r -d '' SHARED_INFRA_RULE <<'EOF' || true
 EOF
 SHARED_INFRA_RULE=${SHARED_INFRA_RULE%$'\n'}
 
+# One shared string keeps the ship and scout shell-path rule identical.
+IFS= read -r -d '' SHARED_NO_CD_RULE <<'EOF' || true
+8. Never start a shell command with `cd`, and never run a search whose path depends on the current directory.
+   Use absolute paths, `git -C <abs>`, or a `( cd <abs> && ... )` subshell.
+   Pass this rule to every sub-agent you launch.
+EOF
+SHARED_NO_CD_RULE=${SHARED_NO_CD_RULE%$'\n'}
+
+if [ -n "$BASE_BRANCH" ]; then
+  SETUP_BASE="You are in a disposable git worktree of $REPO, at a detached HEAD on a clean copy of its base branch.
+Base branch: $BASE_BRANCH"
+else
+  SETUP_BASE="You are in a disposable git worktree of $REPO, at a detached HEAD on a clean default branch."
+fi
+
 if [ "$KIND" = scout ]; then
 if "$SCRIPT_DIR/fm-bootstrap.sh" lavish-compatible >/dev/null 2>&1; then
   LAVISH_LINE='If your deliverable is a visual artifact the captain will review and iterate on, use the lavish-axi rule: arm your board with bin/fm-procevent-lavish.sh arm <artifact.html> --for <task-id>; never run lavish-axi poll yourself. Re-arm with the reply after each nonterminal round to acknowledge it, route the board feedback through your steering inbox, write needs-decision [key=board-review] with the live board URL when the captain owes a decision, and stop at session_ended or an empty End without re-arming - acknowledge that final round with bin/fm-procevent.sh handled <source-id> <sequence> to conclude and retire your board. A board must never cap, slice or truncate text the captain types in any board field; if a real transport bound exists, refuse visibly with the character count before sending, never cut silently.'"
@@ -1207,7 +1319,7 @@ $TASK_SECTION
 $HERDR_SECTION
 
 # Setup
-You are in a disposable git worktree of $REPO, at a detached HEAD on a clean default branch.
+$SETUP_BASE
 This is a SCOUT task: the deliverable is a written report, not a PR.
 The worktree is your laboratory - install, run, edit, and make scratch commits freely; all of it is discarded at teardown.
 The report is the only thing that survives, so anything worth keeping must be in it.
@@ -1215,7 +1327,7 @@ $CONTEXT_LINE$ENV_SECTION
 
 # Rules
 1. Never push to any remote and never open a PR.
-2. Stay inside this worktree; the only files you may write outside it are the report, the status file below, the captain-notes file and any note placement under Captain's words, and the follow-ups record under Follow-ups.
+2. Stay inside this worktree; outside it, write only the report and status file below, the captain-notes file and any note placement under Captain's words, and the follow-ups record under Follow-ups, except for the task's empty-inventory attestation through \`fm-captain-hold.sh complete --none\`, exactly as specified under Definition of done.
 3. Use the tools listed under Toolkit below for research, web pages, and GitHub.
 4. Report status by appending one line:
    \`$STATUS_APPEND\`
@@ -1234,6 +1346,7 @@ $CREWMATE_PAUSE_INSTRUCTIONS
    A decision or blocker you opened stays open until a \`resolved\` line carrying its exact key lands; a later \`done:\` or \`working:\` line never closes it, even when the answer is what started that work.
    Firstmate's reply normally writes that closing line at answer time; when a blocker or wait clears WITHOUT a firstmate reply, append \`resolved [at=<epoch>]: {how it cleared}\` yourself (same \`[key=<slug>]\` if you opened it with one) as you resume.
 $SHARED_INFRA_RULE
+$SHARED_NO_CD_RULE
 
 $UNTRUSTED_CONTENT_SECTION
 
@@ -1256,6 +1369,10 @@ This line is this task's acceptance check: the report is finished only when it a
 The report must stand alone: what you did, what you found, the evidence (commands run, output, file:line references), and what you recommend.
 $LAVISH_LINE
 Before reporting done, read and follow \`$FM_ROOT/.agents/skills/captain-hold-lifecycle/SKILL.md\` and pass its shared completion gate for the report and any visual review.
+Only when the reviewed inventory is empty, run \`FM_HOME=$(shell_quote "$FM_HOME") bash $(shell_quote "$FM_ROOT/bin/fm-captain-hold.sh") complete $(shell_quote "$ID") --none\`.
+This exception permits only that command, not direct metadata edits, another task, or any backlog write.
+If any captain call remains, ask firstmate to register the inventory and attest completion before you report done.
+If the command refuses, report the refusal to firstmate and stop rather than bypassing the completion gate.
 When the report is complete, append \`done [at=<epoch>]: {one-line conclusion}\` to the status file and stop.
 If your findings reveal work that should ship (e.g. you reproduced a bug and the fix is clear), say so in the report; firstmate may promote this task in place, and you would then receive mode-specific ship instructions as a follow-up message.
 EOF
@@ -1270,7 +1387,7 @@ fi
 # The block opens with the fixed "Delivery contract: mode=<mode>" line that
 # bin/fm-spawn.sh checks against its own explicit --mode and the project's
 # registered forge before launching.
-# A no-mistakes status protocol also says its only done line is the PR line,
+# A no-mistakes status protocol, pr=manual excepted, also says its only done line is the PR line,
 # because a prose done: before the pipeline runs is read as not done
 # (status_done_lacks_pr_url in bin/fm-classify-lib.sh).
 DONE_RULE=""
@@ -1284,25 +1401,30 @@ case "$MODE" in
   *)  # no-mistakes
     SETUP2="
 2. Run \`no-mistakes doctor\`; if it reports the repo is not initialized here, run \`no-mistakes init\`."
-    DONE_RULE="
+    [ "$PR_TEXT" = manual ] || DONE_RULE="
    On this no-mistakes task the only \`done:\` line is the PR line your Definition of done names, so start the pipeline yourself; a \`done:\` without a PR URL is read as not done."
     ;;
 esac
-RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE") || exit 1
-DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$META_FILE" "$BASE" "$DONE_WHEN") || exit 1
+RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
+DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$META_FILE" "$DONE_WHEN") || exit 1
 
-# Evidence rules 8 and 9 (scout report fm-scout-loop-throughput-review 7.1, F-a
+# Evidence rules 9 and 10 (scout report fm-scout-loop-throughput-review 7.1, F-a
 # and F-b). Both name the PR body as the place the proof is cited, so local-only,
-# which raises no PR, carries neither. Rule 10 is the UI screenshot pre-flight and
+# which raises no PR, carries neither. Rule 11 is the UI screenshot pre-flight and
 # renders only for a task firstmate marked --ui; its fixed path and viewports mean
 # the reviewer has nothing left to ask for.
 EVIDENCE_RULES=
+UI_EVIDENCE_EXCEPTION=
 if [ "$MODE" != local-only ]; then
   EVIDENCE_RULES='
-8. Acceptance: number each criterion; the PR body cites each number with its proof.
-9. For each bug or rule, write the failing test first, show it red, then green, and cite both in the PR body.'
-  [ "$UI" -eq 0 ] || EVIDENCE_RULES="$EVIDENCE_RULES"'
-10. This task touches the UI: before you report the work done, save a screenshot of each changed view at viewport widths 375, 768 and 1440 under `docs/evidence/'"$ID"'/`, and cite those paths in the PR body.'
+9. Acceptance: number each criterion; the PR body cites each number with its proof.
+10. For each bug or rule, write the failing test first, show it red, then green, and cite both in the PR body.'
+  if [ "$UI" -eq 1 ]; then
+    EVIDENCE_RULES="$EVIDENCE_RULES"'
+11. This task touches the UI: before you report the work done, save a screenshot of each changed view at viewport widths 375, 768 and 1440 under `docs/evidence/'"$ID"'/`, and cite those paths in the PR body.'
+    UI_EVIDENCE_EXCEPTION='
+   The one exception is any UI screenshots under `docs/evidence/'"$ID"'/`, which you commit in this worktree.'
+  fi
 fi
 
 # Charter boxes: shipped work stays invisible on a project's charter unless the
@@ -1329,9 +1451,10 @@ fi
 # known cause. A base-branch red that every PR inherits is a declared wait on the
 # base fix (AGENTS.md section 7 makes the base fix its own task), so the worker
 # stops instead of spending hosted minutes and runner memory on reruns. Only
-# PR-raising modes run CI on the work, so local-only carries no such section.
+# PR-raising modes run CI on the work, so local-only carries no such section, and
+# its `gh` commands are GitHub's, so a bound forge carries none either.
 CI_FAILURE_SECTION=
-if [ "$MODE" != local-only ]; then
+if [ "$MODE" != local-only ] && [ "$FORGE" = none ]; then
   IFS= read -r -d '' CI_FAILURE_SECTION <<EOF || true
 # Failing CI checks
 Never rerun CI and never ask anyone for a rerun, except the one infrastructure rerun below: rerunning a failure changes nothing when its cause is known, and every rerun spends hosted minutes and runner memory other work is waiting for.
@@ -1344,12 +1467,6 @@ EOF
   CI_FAILURE_SECTION=$'\n\n'"${CI_FAILURE_SECTION%$'\n'}"
 fi
 
-# The Setup sentence has to describe the worktree the worker is actually in.
-# bin/fm-spawn.sh --base leaves it on the named integration branch, so saying
-# "default branch" there would be plainly false to the worker reading it.
-SETUP_BASE="a clean default branch"
-[ -z "$BASE" ] || SETUP_BASE="a clean \`$BASE\` branch"
-
 cat > "$BRIEF" <<EOF
 You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.
 
@@ -1358,7 +1475,7 @@ $TASK_SECTION
 $HERDR_SECTION
 
 # Setup
-You are in a disposable git worktree of $REPO, at a detached HEAD on $SETUP_BASE.
+$SETUP_BASE
 
 **Verify isolation before anything else.** Run \`pwd -P\` and \`git rev-parse --show-toplevel\`; both must resolve to the disposable task worktree you were launched in, such as a treehouse pool path or an Orca-managed worktree, not the primary checkout firstmate operates from.
 The path check is authoritative: \`git rev-parse --git-dir\` and \`git rev-parse --git-common-dir\` can help inspect the repo, but they do not prove you are outside the primary checkout.
@@ -1370,8 +1487,10 @@ $CONTEXT_LINE
 
 # Rules
 $RULE1
-2. Stay inside this worktree; modify nothing outside it.
-3. Use the tools listed under Toolkit below for research, web pages, and GitHub.
+2. Keep project edits inside this worktree; keep proof and scratch output outside it, under \`$DATA/$ID/\` or a temporary directory.$UI_EVIDENCE_EXCEPTION
+   Outside the worktree, write only that task material and the status and steering-inbox records authorized below.
+   Leave the worktree clean before reporting done.
+3. $FORGE_RULE_LINE
 4. Report status by appending one line:
    \`$STATUS_APPEND\`
    States: working, needs-decision, blocked, $PAUSED_VERB, done, failed.
@@ -1392,7 +1511,8 @@ $CREWMATE_PAUSE_INSTRUCTIONS
 $ASK_USER_BLOCK
    A decision or blocker you opened stays open until a \`resolved\` line carrying its exact key lands; a later \`done:\` or \`working:\` line never closes it, even when the answer is what started that work.
    Firstmate's reply normally writes that closing line at answer time; when a blocker or wait clears WITHOUT a firstmate reply, append \`resolved [at=<epoch>]: {how it cleared}\` yourself (same \`[key=<slug>]\` if you opened it with one) as you resume.
-$SHARED_INFRA_RULE$EVIDENCE_RULES$CI_FAILURE_SECTION
+$SHARED_INFRA_RULE
+$SHARED_NO_CD_RULE$EVIDENCE_RULES$CI_FAILURE_SECTION
 
 $UNTRUSTED_CONTENT_SECTION
 
@@ -1415,8 +1535,12 @@ A correction edits only the wrong text: do not run \`$FM_ROOT/bin/fm-ensure-agen
 $DOD
 EOF
 append_brief_include
-if [ "$FORGE" = none ]; then
+if [ "$PR_TEXT" = manual ]; then
+  echo "scaffolded: $BRIEF (ship, mode=$MODE pr=manual; replace {TASK} and {FIRSTMATE_SPEC})"
+elif [ "$FORGE" = none ]; then
   echo "scaffolded: $BRIEF (ship, mode=$MODE; replace {TASK} and {FIRSTMATE_SPEC})"
-else
+elif [ "$FORGE" = gerrit ]; then
   echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE shape=$SHAPE; replace {TASK} and {FIRSTMATE_SPEC})"
+else
+  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE; replace {TASK} and {FIRSTMATE_SPEC})"
 fi
