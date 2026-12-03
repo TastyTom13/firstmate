@@ -24,11 +24,11 @@
 # cancelled, neutral, stale), then take the newest remaining run of each
 # workflow.
 #
-# Staleness: one case lets a schedule run count. A workflow's failed gating run
+# Staleness: one case lets a schedule or workflow_dispatch run count. A workflow's failed gating run
 # is replaced by a successful run only when all of these hold: its head commit is
 # not the branch head (`gh api .../branches`); the same workflow's newest
-# meaningful completed schedule run on the branch head is newer and succeeded;
-# and every job that failed in the gating run succeeded in that schedule run.
+# meaningful completed schedule or workflow_dispatch run on the branch head is newer and succeeded;
+# and every job that failed in the gating run succeeded in that run.
 # Otherwise, including when any of this cannot be read, the failed gating run
 # stands. A successful gating run is never replaced.
 #
@@ -106,15 +106,19 @@ gating=$(printf '%s' "$runs" | jq -cs "$NEWEST" 2>"$err") \
 FAILED_JOBS='[ .jobs[] | select(.conclusion as $c
   | ["failure","timed_out","startup_failure","action_required"] | index($c)) | .name ]'
 
-# Prints the URL of the head schedule run that replaces a failed gating run.
+# Prints the URL of the head schedule or workflow_dispatch run that replaces a failed gating run.
 head_pass_url() {  # <gating run JSON> <its failed job names JSON>
   local head stale list run jobs
   [ "$2" != '[]' ] || return 1
   head=$(gh_in_clone api "repos/{owner}/{repo}/branches/$BRANCH" --jq .commit.sha 2>"$err") && [ -n "$head" ] || return 1
   stale=$(printf '%s' "$1" | jq -r --arg head "$head" \
     'select(.headSha != $head) | "\(.workflowDatabaseId) \(.createdAt)"') && [ -n "$stale" ] || return 1
-  list=$(gh_in_clone run list --branch "$BRANCH" --workflow "${stale%% *}" --event schedule --commit "$head" \
-    --status completed --limit "$RUN_LIMIT" --json "$FIELDS" 2>"$err") || return 1
+  list=
+  for event in schedule workflow_dispatch; do
+    part=$(gh_in_clone run list --branch "$BRANCH" --workflow "${stale%% *}" --event "$event" --commit "$head" \
+      --status completed --limit "$RUN_LIMIT" --json "$FIELDS" 2>"$err") || return 1
+    list="$list$part"
+  done
   run=$(printf '%s' "$list" | jq -rs --arg since "${stale#* }" "($NEWEST)"' | .[]
     | select(.conclusion == "success" and .createdAt > $since) | "\(.databaseId) \(.url)"') && [ -n "$run" ] || return 1
   jobs=$(gh_in_clone run view "${run%% *}" --json jobs 2>"$err") || return 1

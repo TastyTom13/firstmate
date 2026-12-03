@@ -316,7 +316,7 @@ bootstrap_parallel_finish() {
 # prints nothing. Checks run concurrently, each under its own bound.
 # Each verdict comes from fm-base-green.sh, where only push and pull_request
 # runs (what a PR rebased on the base inherits) can turn a base red, never a
-# scheduled or manual workflow. A successful scheduled run on the branch head can
+# scheduled or manual workflow. A successful scheduled or manually started run on the branch head can
 # clear a stale red; that script's header owns the conditions.
 base_branches_report() {
   local reg="$DATA/projects.md" dir name i=0 n red=() rest=() line

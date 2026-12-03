@@ -293,14 +293,18 @@ test_red_head_run_leaves_stale_green() {
   pass "a red scheduled run on the branch head never turns a green push verdict red"
 }
 
-test_non_schedule_head_run_keeps_stale_red() {
+test_dispatch_head_run_clears_stale_red() {
   local c out rc
   c=$(make_case dispatch)
   write_stale_case "$c" failure workflow_dispatch success
   out=$(run_check "$c" demo); rc=$?
-  [ "$rc" -eq 1 ] || fail "dispatch: exit $rc, want 1 ($out)"
-  [ "$out" = "$STALE_RED" ] || fail "dispatch: got '$out'"
-  pass "a green workflow_dispatch run on the branch head does not replace a stale red"
+  [ "$rc" -eq 0 ] || fail "dispatch: exit $rc, want 0 ($out)"
+  [ "$out" = "green dev https://github.com/o/r/actions/runs/2" ] || fail "dispatch: got '$out'"
+  printf '%s\n' '{"jobs":[{"name":"unit","conclusion":"success"}]}' > "$c/jobs-2.json"
+  out=$(run_check "$c" demo); rc=$?
+  [ "$rc" -eq 1 ] || fail "dispatch unproven job: exit $rc, want 1 ($out)"
+  [ "$out" = "$STALE_RED" ] || fail "dispatch unproven job: got '$out'"
+  pass "a green workflow_dispatch run on the branch head replaces a stale red only when every once-failed job passed"
 }
 
 test_unproven_job_keeps_stale_red() {
@@ -361,7 +365,7 @@ test_gh_error
 test_missing_clone
 test_stale_red_push_run_green_head_run
 test_red_head_run_leaves_stale_green
-test_non_schedule_head_run_keeps_stale_red
+test_dispatch_head_run_clears_stale_red
 test_unproven_job_keeps_stale_red
 test_no_head_run_keeps_gating_verdict
 test_head_unreadable
