@@ -1187,7 +1187,7 @@ test_home_summary_pending_landing() {
     fm_write_meta "$home/state/$id.meta" "window=firstmate:fm-$id" "worktree=$repo" \
       "project=$repo" "harness=claude" "kind=ship" "spawn_gen=$id-generation"
     record_claude_idle "$home/state" "$id"
-    printf 'done: complete\n' > "$home/state/$id.status"
+    printf 'done: PR https://github.com/example/alpha/pull/42\n' > "$home/state/$id.status"
   done
   printf 'mode=no-mistakes\npr=https://github.com/example/alpha/pull/42\n' >> "$home/state/review.meta"
   printf 'done: ready in branch topic\n' > "$home/state/local-ship.status"
@@ -1207,7 +1207,7 @@ test_home_summary_pending_landing() {
     .invalidity == {kind:"terminal_in_flight",ids:["review"]} and (.reason | contains("review=failed"))
   ' >/dev/null || fail "a recorded PR must not suppress a failure: $out"
 
-  printf 'done: complete\n' > "$home/state/review.status"
+  printf 'done: PR https://github.com/example/alpha/pull/42\n' > "$home/state/review.status"
   git -C "$repo" checkout -q main
   git -C "$repo" merge -q --ff-only topic
   printf 'fm-pr-poll-merge-notified-v1\ngithub\ngithub.com\nexample/alpha\n42\n' > "$home/state/review.pr-poll-merge-notified"
