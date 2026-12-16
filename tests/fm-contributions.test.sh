@@ -1081,7 +1081,7 @@ test_oldest_observations_use_the_whole_rotation() {
 
 
 test_scheduler_attempts_preserve_owner_observations() {
-  local home mode cycle at
+  local home mode cycle at expected
   for mode in error budget; do
     home=$(new_home "scheduler-$mode")
     schedule_forge "$home"
@@ -1097,7 +1097,11 @@ test_scheduler_attempts_preserve_owner_observations() {
       with_home "$home" env FORGE_SCHEDULE_COST=6 FORGE_SCHEDULE_FAULT="$mode" FM_CONTRIBUTIONS_NOW="$at" \
         "$ROOT/bin/fm-contributions.sh" poll >/dev/null || fail "scheduler poll failed ($mode)"
     done
-    [ "$(paste -sd ' ' "$home/forge/order")" = '8 10 9' ] \
+    # The fork retries a genuinely failed observation once in the same poll; a
+    # budget refusal is not retried. Either way the failed head goes to the tail.
+    expected='8 10 9'
+    [ "$mode" != error ] || expected='8 8 10 9'
+    [ "$(paste -sd ' ' "$home/forge/order")" = "$expected" ] \
       || fail "a failing head monopolized the scheduler ($mode): $(cat "$home/forge/order")"
     jq -e --arg now "$NOW" '.attempts["https://github.com/o/r/pull/8"] == $now' \
       "$home/state/contributions-poll.json" >/dev/null || fail "scheduler lost its attempt ($mode)"
