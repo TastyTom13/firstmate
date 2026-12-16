@@ -417,7 +417,7 @@ test_env_override_without_flag_file_across_generated_commands() {
 
   # 1. bin/fm-brief.sh generated status command.
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
-    "$ROOT/bin/fm-brief.sh" env-brief-1 "repo" --project "$proj" --mode direct-PR >/dev/null \
+    "$ROOT/bin/fm-brief.sh" env-brief-1 "repo" --project "$proj" --mode direct-PR --done-when "fixture check passes" >/dev/null \
     || fail "fm-brief.sh failed"
   # shellcheck disable=SC2016 # The backticks match literal Markdown in brief.md.
   brief_cmd=$(sed -n 's/^   `\(echo "{state}.*\)`$/\1/p' "$home/data/env-brief-1/brief.md")

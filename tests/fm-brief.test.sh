@@ -39,19 +39,19 @@ test_repository_positional_is_scout_optional_and_ship_required() {
   home="$TMP_ROOT/repo-positional-home"
   mkdir -p "$home/data"
 
-  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" scout-no-repo --scout 2>&1); rc=$?
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" scout-no-repo --scout --done-when "fixture check passes" 2>&1); rc=$?
   expect_code 0 "$rc" "scout scaffold without a repository must succeed (got: $out)"
   grep -Fxq 'You are in a disposable git worktree of the task repository, at a detached HEAD on a clean default branch.' \
     "$home/data/scout-no-repo/brief.md" || fail "scout scaffold without a repository rendered a malformed Setup line"
 
-  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" scout-no-repo-base --scout --base-branch release/1 2>&1); rc=$?
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" scout-no-repo-base --scout --done-when "fixture check passes" --base-branch release/1 2>&1); rc=$?
   expect_code 0 "$rc" "scout scaffold with a base branch and no repository must succeed (got: $out)"
   # shellcheck disable=SC2016 # The inner shell expands its own positional parameters.
   out=$(bash -c '. "$1" && fm_brief_base_branches "$2"' _ "$ROOT/bin/fm-dod-lib.sh" "$home/data/scout-no-repo-base/brief.md") \
     || fail "repository-less scout Setup line lost its base branch"
   [ "$out" = release/1 ] || fail "repository-less scout Setup line carried the wrong base branch: $out"
 
-  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" ship-no-repo --mode direct-PR 2>&1); rc=$?
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" ship-no-repo --mode direct-PR --done-when "fixture check passes" 2>&1); rc=$?
   expect_code 1 "$rc" "ship scaffold without a repository must refuse (got: $out)"
   case "$out" in
     *"ship briefs require a repository"*) ;;
@@ -277,7 +277,7 @@ test_ship_modes_generate_clean_briefs() {
     if [ "$mode" = no-mistakes ]; then
       assert_grep "# Waiting on the pipeline" "$brief" "$id: no-mistakes brief missing the pipeline wait rule"
       assert_grep "Keep the drive call's \`--wait\` at or under your harness's command limit" "$brief" "$id: wait rule missing the harness-bounded wait"
-      assert_grep "\`${FM_CLASSIFY_PAUSED_VERB:-paused} [at=<epoch>]: awaiting pipeline <step> on <branch or PR>\`" "$brief" "$id: wait rule missing the paused declaration"
+      assert_grep "\`${FM_CLASSIFY_PAUSED_VERB:-paused} [wait=job] [at=<epoch>]: awaiting pipeline <step> on <branch or PR>\`" "$brief" "$id: wait rule missing the paused declaration"
       assert_grep "the only \`done:\` line is the PR line" "$brief" \
         "$id: no-mistakes status protocol must say the only done: line is the PR line"
       assert_grep "a \`done:\` without a PR URL is read as not done" "$brief" \
@@ -640,7 +640,7 @@ yolo=value form on a ship brief|brief-refused-b2 some-proj --mode direct-PR --yo
 mode on a scout brief|brief-refused-b3 some-proj --scout --mode direct-PR|--mode applies only to ship briefs
 mode on a secondmate charter|brief-refused-b4 --secondmate --no-projects --mode no-mistakes|--mode applies only to ship briefs
 base on a secondmate charter|brief-refused-b6 --secondmate --no-projects --base integration|applies only to ship and scout briefs
-base on a local-only ship brief|brief-refused-b7 some-proj --mode local-only --done-when check --base integration|a base branch cannot ship mode=local-only
+base on a gerrit ship brief|brief-refused-b7 some-proj --mode direct-PR --forge gerrit --done-when check --base integration|a base branch is not supported on forge=gerrit
 malformed base on a ship brief|brief-refused-b8 some-proj --mode direct-PR --done-when check --base -bad|is not a valid git branch name
 ui on a scout brief|brief-refused-b9 some-proj --scout --ui|--ui applies only to ship briefs
 ui on a secondmate charter|brief-refused-b10 --secondmate --no-projects --ui|--ui applies only to ship briefs
@@ -977,9 +977,9 @@ test_crewmate_scaffolds_open_with_status_then_work() {
   for kind in ship scout; do
     id="brief-opening-$kind"
     if [ "$kind" = scout ]; then
-      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --scout >/dev/null 2>&1
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --scout --done-when "fixture check passes" >/dev/null 2>&1
     else
-      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --mode no-mistakes >/dev/null 2>&1
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --mode no-mistakes --done-when "fixture check passes" >/dev/null 2>&1
     fi
     brief="$home/data/$id/brief.md"
     second=$(sed -n 2p "$brief")
@@ -1012,9 +1012,9 @@ test_status_first_opening_is_off_by_default() {
   for kind in ship scout; do
     id="brief-opening-off-$kind"
     if [ "$kind" = scout ]; then
-      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --scout >/dev/null 2>&1
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --scout --done-when "fixture check passes" >/dev/null 2>&1
     else
-      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --mode no-mistakes >/dev/null 2>&1
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --mode no-mistakes --done-when "fixture check passes" >/dev/null 2>&1
     fi
     brief="$home/data/$id/brief.md"
     [ -z "$(sed -n 2p "$brief")" ] || fail "$kind scaffold gained a second line with the switch off (got: $(sed -n 2p "$brief"))"
@@ -2739,7 +2739,7 @@ test_closes_is_rendered_only_when_set() {
   home="$TMP_ROOT/closes-home"
   mkdir -p "$home/data"
 
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-nm some-proj --mode no-mistakes --closes 8504 >/dev/null 2>&1 \
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-nm some-proj --done-when "fixture check passes" --mode no-mistakes --closes 8504 >/dev/null 2>&1 \
     || fail "no-mistakes --closes should scaffold"
   brief="$home/data/brief-closes-nm/brief.md"
   assert_grep 'Delivery contract: mode=no-mistakes closes=8504' "$brief" \
@@ -2749,7 +2749,7 @@ test_closes_is_rendered_only_when_set() {
     "the no-mistakes drive instruction does not pass --closes on every run start"
   ! grep -q 'Closes #8504' "$brief" || fail "the pipeline-written PR path told the worker to write a Closes line"
 
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-manual some-proj --mode no-mistakes --pr manual --closes 8504 >/dev/null 2>&1 \
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-manual some-proj --done-when "fixture check passes" --mode no-mistakes --pr manual --closes 8504 >/dev/null 2>&1 \
     || fail "pr=manual --closes should scaffold"
   brief="$home/data/brief-closes-manual/brief.md"
   assert_grep 'Delivery contract: mode=no-mistakes closes=8504 pr=manual' "$brief" \
@@ -2759,9 +2759,9 @@ test_closes_is_rendered_only_when_set() {
   assert_grep 'put a plain `Closes #8504` line in the PR body you write' "$brief" \
     "the pr=manual instruction does not name the plain Closes line"
 
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-none some-proj --mode no-mistakes >/dev/null 2>&1 \
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-none some-proj --done-when "fixture check passes" --mode no-mistakes >/dev/null 2>&1 \
     || fail "no-mistakes without --closes should scaffold"
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-none-manual some-proj --mode no-mistakes --pr manual >/dev/null 2>&1 \
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-none-manual some-proj --done-when "fixture check passes" --mode no-mistakes --pr manual >/dev/null 2>&1 \
     || fail "pr=manual without --closes should scaffold"
   for id in brief-closes-none brief-closes-none-manual; do
     ! grep -q -e 'closes=' -e '--closes' -e 'Closes #' "$home/data/$id/brief.md" || fail "$id mentions a linked issue although none was given"
@@ -2770,7 +2770,7 @@ test_closes_is_rendered_only_when_set() {
   while IFS='|' read -r label args expect; do
     [ -n "$label" ] || continue
     # shellcheck disable=SC2086 # The row's arguments must split into words.
-    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-bad some-proj $args 2>&1); rc=$?
+    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-bad some-proj --done-when "fixture check passes" $args 2>&1); rc=$?
     expect_code 1 "$rc" "$label must be refused"
     assert_contains "$out" "$expect" "$label was refused without its reason"
     [ ! -e "$home/data/brief-closes-bad/brief.md" ] || fail "$label left a brief behind"
