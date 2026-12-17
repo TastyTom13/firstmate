@@ -5,7 +5,7 @@
 # This file is the single owner of the one-key .env read: the Relay pairing
 # token (bin/fm-x-lib.sh and its callers), dispatch provider settings,
 # optional typesafe.ai, OpenRouter, System One-host, or OpenAI dispatch keys
-# (bin/fm-dispatch-resolve.sh), and the standing mail poll budget
+# (bin/fm-dispatch-resolve.sh), and the standing mail check's poll budget
 # (bin/fm-mail-check.sh) resolve through fmx_env_get, so $FM_HOME/.env
 # uses one parsing rule.
 # (bin/fm-mail.sh loads its whole .env block itself under the same env-wins
