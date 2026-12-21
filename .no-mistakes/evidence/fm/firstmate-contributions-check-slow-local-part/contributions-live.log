@@ -1,0 +1,5 @@
+ok - the poll local part runs a bounded number of processes however many records and backlog rows exist
+ok - a home with many settled records still observes its open PR within the check bound
+ok - a home with many settled records and a malformed one still observes its open PR within the check bound
+ok - a record without a trailing newline stays readable beside its neighbours
+ok - records beyond one read batch are all read

@@ -1,0 +1,3 @@
+ok - contribution-input propagates a failing jq assembly as a non-zero exit
+ok - contribution-input renders only the rows the poll uses, each identical to the full snapshot's row
+ok - contribution-input runs a bounded number of jq processes regardless of task and backlog size
