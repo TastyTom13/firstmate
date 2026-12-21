@@ -301,7 +301,7 @@ read_saved() {
   # One find names every oversized record, so a home with thousands of saved
   # records spends no process per file on the size test.
   local oversized
-  oversized=$'\n'$(find "$DATA" -mindepth 2 -maxdepth 2 -name contributions.json -type f -size +1048576c -print 2>/dev/null)$'\n'
+  oversized=$'\n'$(find "$DATA" -mindepth 2 -maxdepth 2 -name contributions.json -type f -size +1048576c -print 2>/dev/null || true)$'\n'
   for file in "$DATA"/*/contributions.json; do
     [ -e "$file" ] || [ -L "$file" ] || continue
     fm_dirname_to dir "$file"
