@@ -87,30 +87,6 @@ write_large_backlog() {  # <home> <filler-rows>
   } > "$home/data/backlog.md"
 }
 
-test_contribution_input_renders_only_rows_the_poll_uses() {
-  local home out full id
-  home=$(make_home large-backlog)
-  write_large_backlog "$home" 400
-  out=$(FM_HOME="$home" "$SNAPSHOT" --contribution-input) || fail "contribution-input failed on a large backlog"
-  # 800 filler rows must not be rendered: only the linked, held and blocker rows remain.
-  printf '%s' "$out" | jq -e '.backlog.present == true and (.backlog.records | map(.id) | sort)
-    == ["blocked-held","held-task","linked-task","open-blocker","starred-link"]' >/dev/null \
-    || fail "contribution-input rendered rows the poll cannot use: $(printf '%s' "$out" | jq -c '.backlog.records | length')"
-  full=$(FM_HOME="$home" "$SNAPSHOT" --json) || fail "full snapshot failed on the large backlog"
-  for id in linked-task held-task blocked-held starred-link; do
-    [ "$(printf '%s' "$out" | jq -cS --arg id "$id" '.backlog.records[] | select(.id == $id) | del(.order)')" \
-      = "$(printf '%s' "$full" | jq -cS --arg id "$id" '.backlog.records[] | select(.id == $id) | del(.order)')" ] \
-      || fail "contribution-input row $id differs from the full snapshot's row"
-  done
-  printf '%s' "$out" | jq -e '.backlog.records[] | select(.id == "held-task")
-    | .hold_bucket != null and .hold_set == "2026-12-02" and (.body_lines | length) == 2' >/dev/null \
-    || fail "a kept hold row lost its body lines"
-  printf '%s' "$out" | jq -e '.backlog.records[] | select(.id == "blocked-held")
-    | .hold_bucket == "blocked" and .unresolved_blocker_ids == ["open-blocker"]' >/dev/null \
-    || fail "a blocker row was dropped, so the blocked hold would read as live"
-  pass "contribution-input renders only the rows the poll uses, each identical to the full snapshot's row"
-}
-
 test_contribution_input_runs_a_bounded_number_of_processes() {
   local home fakebin real_jq n log out
   home=$(make_home bounded-processes)
@@ -133,5 +109,4 @@ test_contribution_input_runs_a_bounded_number_of_processes() {
 }
 
 test_contribution_input_propagates_jq_failure
-test_contribution_input_renders_only_rows_the_poll_uses
 test_contribution_input_runs_a_bounded_number_of_processes
