@@ -409,9 +409,61 @@ first_pr_url_in_file() {  # <file>
   grep -Eo 'https?://[^[:space:])"]+/pull/[0-9]+' "$1" 2>/dev/null | head -1
 }
 
+# The contribution poll reads only rows that carry a link or a captain hold,
+# plus the rows those holds name in blocked-by, so the jq parse of a backlog with
+# thousands of rows shrinks to the few rows that can matter. The awk mirrors
+# backlog_json's row grammar (headers, blank lines, structured rows, indented
+# body lines) so a kept row keeps exactly the body lines the full parse attaches.
+contribution_backlog_rows() {  # <backlog-path>
+  awk '
+    function trimmed(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+    function structured(l) {
+      return l ~ /^[-*][[:space:]]+\[[ xX]\][[:space:]]+[^[:space:]]+[[:space:]]+-[[:space:]]+/ \
+        || l ~ /^[-*][[:space:]]+\*\*[^*]+\*\*[[:space:]]+-[[:space:]]+/
+    }
+    function row_id(l,   t) {
+      t = l
+      if (t ~ /^[-*][[:space:]]+\*\*/) { sub(/^[-*][[:space:]]+\*\*/, "", t); sub(/\*\*.*$/, "", t) }
+      else { sub(/^[-*][[:space:]]+\[[ xX]\][[:space:]]+/, "", t); sub(/[[:space:]].*$/, "", t) }
+      return trimmed(t)
+    }
+    {
+      lines[NR] = $0
+      if ($0 ~ /^##[[:space:]]+/) {
+        name = $0; sub(/^##[[:space:]]+/, "", name); name = trimmed(name)
+        valid = (name == "In flight" || name == "Queued" || name == "Done")
+        kind[NR] = "header"; last = 0
+      } else if (!valid || trimmed($0) == "") {
+        kind[NR] = "skip"
+      } else if (structured($0)) {
+        block = NR; kind[NR] = "row"; last = 1
+        rid[NR] = row_id($0)
+        if ($0 ~ /https?:\/\// || ($0 ~ /\(hold:/ && $0 ~ /hold-kind:[[:space:]]*captain/)) keep[NR] = 1
+      } else if (last && $0 ~ /^[[:space:]]+/) {
+        kind[NR] = "body"; owner[NR] = block
+      } else {
+        kind[NR] = "skip"; last = 0
+      }
+    }
+    END {
+      for (i = 1; i <= NR; i++) if (kind[i] == "row" && keep[i]) {
+        t = lines[i]
+        while (match(t, /blocked-by:[[:space:]]+[^[:space:])]+/)) {
+          ref = substr(t, RSTART, RLENGTH); sub(/^blocked-by:[[:space:]]+/, "", ref)
+          want[ref] = 1; t = substr(t, RSTART + RLENGTH)
+        }
+      }
+      for (i = 1; i <= NR; i++) if (kind[i] == "row" && (rid[i] in want)) keep[i] = 1
+      for (i = 1; i <= NR; i++) {
+        if (kind[i] == "header" || (kind[i] == "row" && keep[i]) || (kind[i] == "body" && keep[owner[i]])) print lines[i]
+      }
+    }' "$1"
+}
+
 # Isolate this read-only projection from the fleet collector's shell state.
-backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
-  local backlog=${1:-$BACKLOG}
+backlog_json() (  # [<backlog-path>] [<source-file>] - defaults to this home's $BACKLOG; the source overrides the lines read
+  local backlog=${1:-$BACKLOG} source=${2:-}
+  [ -n "$source" ] || source=$backlog
   if [ ! -f "$backlog" ]; then
     jq -n --arg path "$backlog" '{path:$path,present:false,records:[]}'
     return 0
@@ -604,7 +656,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
           | .captain_actionable = (.hold_bucket == "live")
         else . end)
     | del(.section,.order)
-  ' < "$backlog" | fm_hold_reason_decode_stream json
+  ' < "$source" | fm_hold_reason_decode_stream json
 )
 
 SNAPSHOT_TASK_DIR=
@@ -2079,9 +2131,21 @@ scout_report_lines() {
     | jq -s 'sort_by(.id)'
 }
 
-BACKLOG_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
+if [ "$OUTPUT_MODE" = contribution-input ] && [ -f "$BACKLOG" ]; then
+  # Only the rows the poll can use ride through the jq parse.
+  contribution_rows_file=$(mktemp "${TMPDIR:-/tmp}/fm-fleet-snapshot.rows.XXXXXX") \
+    || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
+  BACKLOG_JSON=$(contribution_backlog_rows "$BACKLOG" > "$contribution_rows_file" && backlog_json "$BACKLOG" "$contribution_rows_file")
+  contribution_backlog_status=$?
+  rm -f -- "$contribution_rows_file"
+  [ "$contribution_backlog_status" -eq 0 ] || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
+else
+  BACKLOG_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
+fi
 contribution_tasks_json() {
   local meta id merge_authority
+  # Fields ride one NUL-separated stream into a single jq, so a fleet of live
+  # tasks costs one process rather than two per task.
   for meta in "$STATE"/*.meta; do
     [ -f "$meta" ] && [ ! -L "$meta" ] || continue
     id=$(basename "$meta" .meta)
@@ -2089,10 +2153,12 @@ contribution_tasks_json() {
     if fm_merge_authority_resolve "$FM_HOME" "$STATE" "$meta" "$id"; then
       merge_authority=$FM_MERGE_AUTHORITY
     fi
-    jq -n --arg id "$id" --arg kind "$(meta_value "$meta" kind)" \
-      --arg url "$(meta_value "$meta" pr)" --arg head "$(meta_value "$meta" pr_head)" \
-      --arg merge_authority "$merge_authority" '{id:$id,kind:$kind,pr:{url:$url,head:$head},merge_authority:$merge_authority}'
-  done | jq -s .
+    printf '%s\0%s\0%s\0%s\0%s\0' "$id" "$(meta_value "$meta" kind)" \
+      "$(meta_value "$meta" pr)" "$(meta_value "$meta" pr_head)" "$merge_authority"
+  done | jq -Rs '
+    split("\u0000")[:-1] as $f
+    | [range(0; $f | length; 5) as $i
+        | {id:$f[$i],kind:$f[$i+1],pr:{url:$f[$i+2],head:$f[$i+3]},merge_authority:$f[$i+4]}]'
 }
 
 if [ "$OUTPUT_MODE" = contribution-input ]; then

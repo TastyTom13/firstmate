@@ -298,11 +298,15 @@ read_saved() {
   if [ -L "$DATA" ]; then
     ERRORS=1; printf '[]\n' > "$TMP/saved.json"; return 0
   fi
+  # One find names every oversized record, so a home with thousands of saved
+  # records spends no process per file on the size test.
+  local oversized
+  oversized=$'\n'$(find "$DATA" -mindepth 2 -maxdepth 2 -name contributions.json -type f -size +1048576c -print 2>/dev/null)$'\n'
   for file in "$DATA"/*/contributions.json; do
     [ -e "$file" ] || [ -L "$file" ] || continue
     fm_dirname_to dir "$file"
     fm_basename_to task "$dir"
-    if [ -L "$file" ] || [ -L "$dir" ] || [ ! -f "$file" ] || [ "$(wc -c < "$file")" -gt 1048576 ]; then
+    if [ -L "$file" ] || [ -L "$dir" ] || [ ! -f "$file" ] || [[ "$oversized" == *$'\n'"$file"$'\n'* ]]; then
       ERRORS=$((ERRORS + 1))
       rejected+=("$task")
       continue
@@ -786,17 +790,19 @@ poll() {
   jq_lib -nr --slurpfile input "$TMP/input.json" --slurpfile saved "$TMP/saved.json" \
     --slurpfile rejected "$TMP/rejected.json" --slurpfile schedule "$TMP/schedule.json" \
     --argjson now "$EPOCH" '
-    known($input[0];$saved[0]) | map(select(.url | supported_url))
+    # Saved records are indexed by task once, so each URL reads the rows of its owners directly.
+    ($saved[0] | map({key:.task,value:.records}) | from_entries) as $by_task
+    | known($input[0];$saved[0]) | map(select(.url | supported_url))
     | map(select(.task as $task | ($rejected[0] | index($task)) == null))
     | group_by(.url) | map({url:.[0].url,tasks:(map(.task) | unique)})
     | map(. as $known
-      | . + {scheduled: (([$saved[0][] | select(.task | IN($known.tasks[])) | .records[]
+      | . + {scheduled: (([$known.tasks[] | $by_task[.][]?
           | select(.url == $known.url and .error == null and .observation != null) | .checked_at]
           + [$schedule[0].attempts[$known.url]])
           | map(select(. != null) | fromdateiso8601) | max // 0)})
     | sort_by(.scheduled, .url)
     | .[] | . as $known
-    | [$known.tasks[] as $task | [$saved[0][] | select(.task == $task) | .records[] | select(.url == $known.url)] | first
+    | [$known.tasks[] as $task | [$by_task[$task][]? | select(.url == $known.url)] | first
       | if . != null and (.observation.state == "merged" or (.observation.state == "closed"
           and ($now - ((.checked_at // "") | try fromdateiso8601 catch 0)) < 86400)) then .error == null else null end] as $final
     | [(if all($final[]; .) then "settled" elif any($final[]; . != null) then "final" else "live" end), $known.url]
