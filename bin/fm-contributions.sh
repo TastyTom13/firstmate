@@ -326,7 +326,7 @@ read_saved() {
     printf '%s\0' "${part[@]}" | jq -Rs 'split("\u0000")[:-1]' > "$TMP/tasks.json"
     args=()
     for i in "${!part[@]}"; do args+=(--rawfile "rec$i" "${files[start + i]}"); done
-    jq -L "$SCRIPT_DIR" -n --slurpfile tasks "$TMP/tasks.json" "${args[@]}" 'include "fm-contributions";
+    jq -L "$SCRIPT_DIR" -nc --slurpfile tasks "$TMP/tasks.json" "${args[@]}" 'include "fm-contributions";
       [range(0; $tasks[0] | length) as $i
         | [try ($ARGS.named["rec\($i)"] | fromjson) catch empty] as $parsed
         | if ($parsed | length) == 1
@@ -338,11 +338,11 @@ read_saved() {
       > "$TMP/checked.$n.json"
     n=$((n + 1))
   done
-  jq -s --slurpfile rejected "$TMP/rejected.json" '{records: (map(.records) | add), errors: (map(.errors) | add),
+  jq -sc --slurpfile rejected "$TMP/rejected.json" '{records: (map(.records) | add), errors: (map(.errors) | add),
     rejected: ($rejected[0] + (map(.rejected) | add))}' "$TMP"/checked.*.json > "$TMP/checked.json"
   rm -f "$TMP"/checked.[0-9]*.json
   ERRORS=$((ERRORS + $(jq '.errors' "$TMP/checked.json")))
-  jq '.records' "$TMP/checked.json" > "$TMP/saved.json"
+  jq -c '.records' "$TMP/checked.json" > "$TMP/saved.json"
   jq '.rejected' "$TMP/checked.json" > "$TMP/rejected.json"
 }
 
@@ -777,11 +777,14 @@ record_attempt() { # supported URL; scheduling evidence only
 }
 
 poll() {
-  local task url old error observed why unreported=$'\n'
+  local task url old error observed why input_pid unreported=$'\n'
   local -a row
   acquire
-  get_input
+  # The two local reads share nothing, so the check waits only for the slower one.
+  get_input &
+  input_pid=$!
   read_saved
+  wait "$input_pid"
   [ "$ERRORS" -eq 0 ] || printf 'contributions: %s unreadable durable record(s)\n' "$ERRORS"
   clear_unsupported_errors
   read_schedule

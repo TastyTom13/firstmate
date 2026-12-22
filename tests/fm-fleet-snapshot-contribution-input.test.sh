@@ -108,5 +108,78 @@ test_contribution_input_runs_a_bounded_number_of_processes() {
   pass "contribution-input runs a bounded number of jq processes regardless of task and backlog size"
 }
 
+# Prints the jq instructions one contribution-input read executes over <rows>
+# backlog rows. jq's own trace is a work count, so machine load cannot move it.
+contribution_input_jq_instructions() {  # <rows>
+  local rows=$1 home fakebin real_jq i
+  home=$(make_home "jq-work-$rows")
+  {
+    printf '## Queued\n'
+    for ((i = 1; i <= rows; i++)); do
+      printf '%s\n' "- [ ] filler-$i - Filler item with several words (repo: alpha) (kind: ship) (priority: 2) (since 2026-07-07)" "  body of filler $i"
+    done
+  } > "$home/data/backlog.md"
+  fakebin=$(fm_fakebin "$home")
+  real_jq=$(command -v jq) || return 1
+  # The trace shares stdout with the result, so each call runs twice on one input.
+  cat > "$fakebin/jq" <<SH
+#!/bin/sh
+cat > "$home/stdin.\$\$"
+"$real_jq" --debug-trace "\$@" < "$home/stdin.\$\$" >> "$home/trace.\$\$" 2>&1
+exec "$real_jq" "\$@" < "$home/stdin.\$\$"
+SH
+  chmod +x "$fakebin/jq"
+  PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --contribution-input > "$home/out.json" < /dev/null || return 1
+  jq -e --argjson rows "$rows" '(.backlog.records | length) == $rows' "$home/out.json" >/dev/null || return 1
+  cat "$home"/trace.* | grep -c '^[0-9][0-9][0-9][0-9] '
+}
+
+test_contribution_input_work_per_backlog_row_is_bounded() {
+  local small large per_row
+  small=$(contribution_input_jq_instructions 20) || fail "traced contribution-input failed for 20 rows"
+  large=$(contribution_input_jq_instructions 40) || fail "traced contribution-input failed for 40 rows"
+  per_row=$(((large - small) / 20))
+  [ "$per_row" -gt 0 ] || fail "jq traced no work, so the bound was not measured"
+  [ "$per_row" -le 10500 ] || fail "one plain backlog row costs $per_row jq instructions, expected at most 10500"
+  pass "a plain backlog row costs a bounded amount of jq work ($per_row instructions)"
+}
+
+# Only the marked hold reasons may reach the pure-Perl JSON parser, never the
+# backlog around them.
+test_contribution_input_decodes_only_marked_reasons_in_perl() {
+  local home out parsed
+  home=$(make_home perl-work)
+  write_large_backlog "$home" 200
+  # "Pick (a) or (b)" in the stored form of bin/fm-hold-reason-lib.sh.
+  printf '%s\n' '## Queued' \
+    '- [ ] encoded-hold - Encoded hold (repo: alpha) (kind: ship) (since 2026-12-01) (hold: fm-hold-v1:UGljayAoYSkgb3IgKGIp) (hold-kind: captain)' \
+    >> "$home/data/backlog.md"
+  mkdir -p "$home/perl"
+  cat > "$home/perl/FmCountJson.pm" <<'PM'
+package FmCountJson;
+use JSON::PP ();
+no warnings 'redefine';
+my $decode = \&JSON::PP::decode;
+*JSON::PP::decode = sub {
+  open my $log, '>>', $ENV{FM_TEST_JSON_LOG} or die $!;
+  print $log length($_[1]), "\n";
+  close $log;
+  goto &$decode;
+};
+1;
+PM
+  out=$(PERL5LIB="$home/perl" PERL5OPT=-MFmCountJson FM_TEST_JSON_LOG="$home/json-lengths" \
+    FM_HOME="$home" "$SNAPSHOT" --contribution-input) || fail "contribution-input failed with an encoded hold"
+  printf '%s' "$out" | jq -e 'any(.backlog.records[]; .id == "encoded-hold" and .hold_reason == "Pick (a) or (b)")
+    and any(.backlog.records[]; .id == "held-task" and .hold_reason == "Pick the scope")' >/dev/null \
+    || fail "a hold reason was not decoded as stored"
+  [ -s "$home/json-lengths" ] || fail "the JSON counter saw no decode, so the bound was not measured"
+  parsed=$(awk '{ n += $1 } END { print n }' "$home/json-lengths")
+  [ "$parsed" -le 200 ] || fail "Perl parsed $parsed characters of JSON for one marked hold reason"
+  pass "only marked hold reasons reach the Perl JSON parser"
+}
+
 test_contribution_input_propagates_jq_failure
 test_contribution_input_runs_a_bounded_number_of_processes
+test_contribution_input_work_per_backlog_row_is_bounded
+test_contribution_input_decodes_only_marked_reasons_in_perl

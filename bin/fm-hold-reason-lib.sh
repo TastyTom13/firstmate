@@ -44,13 +44,13 @@ fm_hold_reason_decode_stream() {
       return $decoded eq $value ? $raw : $json->encode($decoded);
     }
     if ($format eq "json") {
+      # Rewrites the marked fields in place. A quote inside a JSON string is
+      # always escaped, so the pattern matches only a real hold_reason field, and
+      # parsing the whole document in Perl costs seconds on a large backlog.
       local $/;
-      my $snapshot = $json->decode(<STDIN>);
-      for my $record (@{$snapshot->{records}}) {
-        $record->{hold_reason} = decode_reason($record->{hold_reason})
-          if exists $record->{hold_reason};
-      }
-      print $json->encode($snapshot), "\n";
+      my $snapshot = <STDIN> // "";
+      $snapshot =~ s{("hold_reason"\s*:\s*)("fm-hold-v1:(?:[^"\\]++|\\.)*+")}{$1 . decode_field($2)}ge;
+      print $snapshot;
       exit;
     }
     my ($column, $task);
