@@ -787,7 +787,7 @@ poll() {
   get_input &
   input_pid=$!
   read_saved
-  wait "$input_pid"
+  wait "$input_pid" || exit 1
   [ "$ERRORS" -eq 0 ] || printf 'contributions: %s unreadable durable record(s)\n' "$ERRORS"
   clear_unsupported_errors
   read_schedule

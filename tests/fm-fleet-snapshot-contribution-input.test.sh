@@ -140,6 +140,9 @@ test_contribution_input_work_per_backlog_row_is_bounded() {
   large=$(contribution_input_jq_instructions 40) || fail "traced contribution-input failed for 40 rows"
   per_row=$(((large - small) / 20))
   [ "$per_row" -gt 0 ] || fail "jq traced no work, so the bound was not measured"
+  # Oracle: the same 20/40-row fixture measured 14,116 instructions before
+  # d4358271 and 4,836 after; 6,500 is below half the old cost with headroom.
+  # This reads jq's trace, so jq implementation changes can move the measure.
   [ "$per_row" -le 6500 ] || fail "one plain backlog row costs $per_row jq instructions, expected at most 6500"
   pass "a plain backlog row costs a bounded amount of jq work ($per_row instructions)"
 }
@@ -180,6 +183,9 @@ PM
     || fail "hold reasons or literal backlog text were changed incorrectly"
   [ -s "$home/json-lengths" ] || fail "the JSON counter saw no decode, so the bound was not measured"
   parsed=$(awk '{ n += $1 } END { print n }' "$home/json-lengths")
+  # Oracle: the synthetic backlog measured 434,434 characters before
+  # d4358271 and 66 after; 200 allows longer reasons without whole-backlog work.
+  # This reads JSON::PP's decode input, so Perl changes can move the measure.
   [ "$parsed" -le 200 ] || fail "Perl parsed $parsed characters of JSON for one marked hold reason"
   pass "only marked hold reasons reach the Perl JSON parser"
 }
