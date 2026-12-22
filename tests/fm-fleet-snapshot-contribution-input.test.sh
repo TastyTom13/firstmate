@@ -153,6 +153,8 @@ test_contribution_input_decodes_only_marked_reasons_in_perl() {
   # "Pick (a) or (b)" in the stored form of bin/fm-hold-reason-lib.sh.
   printf '%s\n' '## Queued' \
     '- [ ] encoded-hold - Encoded hold (repo: alpha) (kind: ship) (since 2026-12-01) (hold: fm-hold-v1:UGljayAoYSkgb3IgKGIp) (hold-kind: captain)' \
+    '- [ ] literal-hold - literal "hold_reason": "fm-hold-v1:UGljayI=" (repo: alpha) (kind: ship) (since 2026-12-01) (hold: fm-hold-v1:UGljayAoYSkgb3IgKGIp) (hold-kind: captain)' \
+    '  body literal "hold_reason": "fm-hold-v1:UGljayI=" remains unchanged' \
     >> "$home/data/backlog.md"
   mkdir -p "$home/perl"
   cat > "$home/perl/FmCountJson.pm" <<'PM'
@@ -171,8 +173,11 @@ PM
   out=$(PERL5LIB="$home/perl" PERL5OPT=-MFmCountJson FM_TEST_JSON_LOG="$home/json-lengths" \
     FM_HOME="$home" "$SNAPSHOT" --contribution-input) || fail "contribution-input failed with an encoded hold"
   printf '%s' "$out" | jq -e 'any(.backlog.records[]; .id == "encoded-hold" and .hold_reason == "Pick (a) or (b)")
-    and any(.backlog.records[]; .id == "held-task" and .hold_reason == "Pick the scope")' >/dev/null \
-    || fail "a hold reason was not decoded as stored"
+    and any(.backlog.records[]; .id == "held-task" and .hold_reason == "Pick the scope")
+    and any(.backlog.records[]; .id == "literal-hold"
+      and .title == "literal \"hold_reason\": \"fm-hold-v1:UGljayI=\""
+      and (.body_lines | index("body literal \"hold_reason\": \"fm-hold-v1:UGljayI=\" remains unchanged")))' >/dev/null \
+    || fail "hold reasons or literal backlog text were changed incorrectly"
   [ -s "$home/json-lengths" ] || fail "the JSON counter saw no decode, so the bound was not measured"
   parsed=$(awk '{ n += $1 } END { print n }' "$home/json-lengths")
   [ "$parsed" -le 200 ] || fail "Perl parsed $parsed characters of JSON for one marked hold reason"
