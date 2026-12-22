@@ -419,13 +419,14 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
 
   set -o pipefail
   # shellcheck disable=SC2094
-  jq -Rn --arg path "$backlog" --arg today "$SNAPSHOT_TODAY" --arg now "$SNAPSHOT_NOW" \
+  jq -Rnc --arg path "$backlog" --arg today "$SNAPSHOT_TODAY" --arg now "$SNAPSHOT_NOW" \
     --argjson age_days "$FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS" '
     # A home can hold thousands of rows and this runs in a bounded watcher
     # check, so each costly rewrite or capture first tests cheaply that its
     # input can match at all.
     def trim:
-      if test("^[[:space:]]|[[:space:]]$") then gsub("^[[:space:]]+|[[:space:]]+$"; "") else . end;
+      (if startswith("  ") then .[2:] else . end)
+      | if test("^[[:space:]]|[[:space:]]$") then gsub("^[[:space:]]+|[[:space:]]+$"; "") else . end;
     def timestamp_epoch($d):
       if ($d | type) != "string" then null
       elif ($d | test("T")) then try ($d | fromdateiso8601) catch null
@@ -463,28 +464,29 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
         elif ($rest | test("^SHIP(?![A-Za-z0-9_])")) then "ship"
         else null end;
     def hold_metadata($rest):
-      cap($rest; ".*\\(hold:[[:space:]]*(?<v>[^)]*)");
+      if $rest | contains("(hold:") then
+        cap($rest; ".*\\(hold:[[:space:]]*(?<v>[^)]*)")
+      else null end;
     def metadata_word($rest; $key):
       if $rest | contains($key) then
         cap($rest; ".*(?:\\(|,[[:space:]]*)" + $key + "[[:space:]]+(?<v>[^,)]*)")
       else null end;
     def url_pattern: "https?://[^[:space:])\"<>]+";
     def wrapped_url_pattern: "<?" + url_pattern + ">?";
-    def links($rest): [$rest | scan(url_pattern)];
-    # Removes at most 20 trailing tags, stopping at the first round that finds none.
+    def links($rest): if $rest | contains("://") then [$rest | scan(url_pattern)] else [] end;
+    # Removes up to 20 trailing tags in one pass. The atomic group keeps a tag
+    # run that does not reach the end of the row from backtracking.
     def strip_trailing_metadata:
-      def strip($left):
-        . as $before
-        | if $left == 0 then .
-          else sub("[[:space:]]*\\([[:space:]]*(?:(?:repo|kind|priority|hold|hold-kind|hold-until):[[:space:]]*[^)]*|(?:since|merged|reported|done)[[:space:]]+[^)]*)[[:space:]]*\\)[[:space:]]*$"; "")
-            | if . == $before then . else strip($left - 1) end
-          end;
-      strip(20);
+      sub("(?>[[:space:]]*\\([[:space:]]*(?:(?:repo|kind|priority|hold|hold-kind|hold-until):[[:space:]]*[^)]*|(?:since|merged|reported|done)[[:space:]]+[^)]*)[[:space:]]*\\)[[:space:]]*){1,20}$"; "");
     def strip_title_artifacts:
-      sub("[[:space:]]+-[[:space:]]+data/[^[:space:])]+/report\\.md$"; "")
-      | sub("[[:space:]]+data/[^[:space:])]+/report\\.md$"; "")
-      | sub("[[:space:]]+-[[:space:]]+local main$"; "")
-      | sub("[[:space:]]+local main$"; "")
+      if contains("/report.md") then
+        sub("[[:space:]]+-[[:space:]]+data/[^[:space:])]+/report\\.md$"; "")
+        | sub("[[:space:]]+data/[^[:space:])]+/report\\.md$"; "")
+      else . end
+      | if contains("local main") then
+          sub("[[:space:]]+-[[:space:]]+local main$"; "")
+          | sub("[[:space:]]+local main$"; "")
+        else . end
       | sub("[[:space:]]+-[[:space:]]*$"; "");
     def clean_title:
       strip_trailing_metadata
@@ -493,9 +495,11 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
       | trim;
     def title_of($rest):
       $rest
-      | gsub(wrapped_url_pattern; "")
-      | sub("[[:space:]]*blocked-by:[[:space:]]+[^[:space:])]+[[:space:]]+-[[:space:]]+.*$"; "")
-      | gsub("[[:space:]]*blocked-by:[[:space:]]+[^[:space:]]+"; "")
+      | if contains("://") then gsub(wrapped_url_pattern; "") else . end
+      | if contains("blocked-by:") then
+          sub("[[:space:]]*blocked-by:[[:space:]]+[^[:space:])]+[[:space:]]+-[[:space:]]+.*$"; "")
+          | gsub("[[:space:]]*blocked-by:[[:space:]]+[^[:space:]]+"; "")
+        else . end
       | clean_title;
     def blocked_by_ids($rest):
       [ $rest | scan("blocked-by:[[:space:]]+(?<id>[^[:space:])]+)") | .[0] ]
@@ -530,6 +534,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
           {order:$order,state:$section,structured:false,id:null,raw:$line,body_lines:[],body_excerpt:null}
         else
           ($m.rest) as $rest
+          | ($rest | contains("blocked-by:")) as $blocked
           | {order:$order,
              state:$section,
              structured:true,
@@ -543,9 +548,9 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
              hold_kind:metadata($rest; "hold-kind"),
              hold_until:metadata($rest; "hold-until"),
              hold_set:null,
-             blocked_by:cap($rest; ".*blocked-by:[[:space:]]*(?<v>[^[:space:])]+).*"),
-             blocked_by_ids:blocked_by_ids($rest),
-             blocked_reason:blocked_reason($rest),
+             blocked_by:(if $blocked then cap($rest; ".*blocked-by:[[:space:]]*(?<v>[^[:space:])]+).*") else null end),
+             blocked_by_ids:(if $blocked then blocked_by_ids($rest) else [] end),
+             blocked_reason:(if $blocked then blocked_reason($rest) else null end),
              since:metadata_word($rest; "since"),
              merged:metadata_word($rest; "merged"),
              reported:metadata_word($rest; "reported"),
@@ -553,7 +558,8 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
              completion:completion($rest),
              links:links($rest),
              pr_url:((links($rest) | map(select(test("/pull/[0-9]+"))) | .[0]) // null),
-             report_path:cap($rest; ".*(?<v>data/[^[:space:])]+/report\\.md).*"),
+             report_path:(if $rest | contains("/report.md") then
+                 cap($rest; ".*(?<v>data/[^[:space:])]+/report\\.md).*") else null end),
              local_note:local_note($rest),
              raw:$line,
              body_lines:[],
@@ -567,11 +573,11 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
          .done = null
          | if $line == null then
              .done = .row
-           elif ($line | test("^##[[:space:]]+")) then
+           elif ($line | startswith("##")) and ($line | test("^##[[:space:]]+")) then
              .section = (($line | sub("^##[[:space:]]+";"") | trim) | section_state)
            elif .section == null or ($line | test("[^[:space:]]") | not) then
              .
-           elif structured_row($line) then
+           elif ($line | startswith("-") or startswith("*")) and structured_row($line) then
              .done = .row
              | .order += 1
              | .row = parse_row($line; .section; .order)
@@ -2124,15 +2130,16 @@ if [ "$OUTPUT_MODE" = contribution-input ]; then
   # Reuse the canonical backlog parser, without observing workers or other homes.
   # The backlog JSON can exceed Linux MAX_ARG_STRLEN (128 KiB) as one --argjson
   # argument, so both documents ride temp files via --slurpfile instead of argv.
-  # The backlog streams straight to its file; holding megabytes of it in a shell
-  # variable first costs a visible part of the poll's time.
-  contribution_tasks=$(contribution_tasks_json) || { echo "fm-fleet-snapshot: contribution task read failed" >&2; exit 1; }
+  # The backlog streams straight to its file beside the task read; holding
+  # megabytes of it in a shell variable first costs a visible part of the poll.
   contribution_input_dir=$(mktemp -d "${TMPDIR:-/tmp}/fm-fleet-snapshot.contrib.XXXXXX") || { echo "fm-fleet-snapshot: contribution temp dir failed" >&2; exit 1; }
   # shellcheck disable=SC2064  # The trap resolves this invocation's directory at exit.
   trap 'rm -rf -- "$contribution_input_dir"' EXIT
-  backlog_json > "$contribution_input_dir/backlog.json" || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
-  printf '%s' "$contribution_tasks" > "$contribution_input_dir/tasks.json" || { echo "fm-fleet-snapshot: contribution tasks write failed" >&2; exit 1; }
-  jq -n --slurpfile backlog "$contribution_input_dir/backlog.json" --slurpfile tasks "$contribution_input_dir/tasks.json" '{backlog:$backlog[0],tasks:$tasks[0]}' || { echo "fm-fleet-snapshot: contribution input assembly failed" >&2; exit 1; }
+  backlog_json > "$contribution_input_dir/backlog.json" &
+  backlog_pid=$!
+  contribution_tasks_json > "$contribution_input_dir/tasks.json" || { echo "fm-fleet-snapshot: contribution task read failed" >&2; exit 1; }
+  wait "$backlog_pid" || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
+  jq -nc --slurpfile backlog "$contribution_input_dir/backlog.json" --slurpfile tasks "$contribution_input_dir/tasks.json" '{backlog:$backlog[0],tasks:$tasks[0]}' || { echo "fm-fleet-snapshot: contribution input assembly failed" >&2; exit 1; }
   exit 0
 fi
 BACKLOG_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }

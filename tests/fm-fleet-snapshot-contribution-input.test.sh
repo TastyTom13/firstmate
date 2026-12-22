@@ -140,7 +140,7 @@ test_contribution_input_work_per_backlog_row_is_bounded() {
   large=$(contribution_input_jq_instructions 40) || fail "traced contribution-input failed for 40 rows"
   per_row=$(((large - small) / 20))
   [ "$per_row" -gt 0 ] || fail "jq traced no work, so the bound was not measured"
-  [ "$per_row" -le 10500 ] || fail "one plain backlog row costs $per_row jq instructions, expected at most 10500"
+  [ "$per_row" -le 6500 ] || fail "one plain backlog row costs $per_row jq instructions, expected at most 6500"
   pass "a plain backlog row costs a bounded amount of jq work ($per_row instructions)"
 }
 
