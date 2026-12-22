@@ -49,7 +49,7 @@ fm_hold_reason_decode_stream() {
       # parsing the whole document in Perl costs seconds on a large backlog.
       local $/;
       my $snapshot = <STDIN> // "";
-      $snapshot =~ s{("hold_reason"\s*:\s*)("fm-hold-v1:(?:[^"\\]++|\\.)*+")}{$1 . decode_field($2)}ge;
+      $snapshot =~ s{(?<!\\)("hold_reason"\s*:\s*)("fm-hold-v1:(?:[^"\\]++|\\.)*+")}{$1 . decode_field($2)}ge;
       print $snapshot;
       exit;
     }
