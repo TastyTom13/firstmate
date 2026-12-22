@@ -1,0 +1,7 @@
+ok - contribution-input propagates a failing jq assembly as a non-zero exit
+ok - contribution-input runs a bounded number of jq processes regardless of task and backlog size
+ok - a plain backlog row costs a bounded amount of jq work (4836 instructions)
+ok - only marked hold reasons reach the Perl JSON parser
+real 3.92
+user 0.61
+sys 0.55
