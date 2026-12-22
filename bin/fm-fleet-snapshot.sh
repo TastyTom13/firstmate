@@ -2082,6 +2082,8 @@ scout_report_lines() {
 BACKLOG_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
 contribution_tasks_json() {
   local meta id merge_authority
+  # Fields ride one NUL-separated stream into a single jq, so a fleet of live
+  # tasks costs one process rather than two per task.
   for meta in "$STATE"/*.meta; do
     [ -f "$meta" ] && [ ! -L "$meta" ] || continue
     id=$(basename "$meta" .meta)
@@ -2089,10 +2091,12 @@ contribution_tasks_json() {
     if fm_merge_authority_resolve "$FM_HOME" "$STATE" "$meta" "$id"; then
       merge_authority=$FM_MERGE_AUTHORITY
     fi
-    jq -n --arg id "$id" --arg kind "$(meta_value "$meta" kind)" \
-      --arg url "$(meta_value "$meta" pr)" --arg head "$(meta_value "$meta" pr_head)" \
-      --arg merge_authority "$merge_authority" '{id:$id,kind:$kind,pr:{url:$url,head:$head},merge_authority:$merge_authority}'
-  done | jq -s .
+    printf '%s\0%s\0%s\0%s\0%s\0' "$id" "$(meta_value "$meta" kind)" \
+      "$(meta_value "$meta" pr)" "$(meta_value "$meta" pr_head)" "$merge_authority"
+  done | jq -Rs '
+    split("\u0000")[:-1] as $f
+    | [range(0; $f | length; 5) as $i
+        | {id:$f[$i],kind:$f[$i+1],pr:{url:$f[$i+2],head:$f[$i+3]},merge_authority:$f[$i+4]}]'
 }
 
 if [ "$OUTPUT_MODE" = contribution-input ]; then

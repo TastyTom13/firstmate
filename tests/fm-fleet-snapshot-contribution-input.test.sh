@@ -63,4 +63,50 @@ test_contribution_input_propagates_jq_failure() {
   pass "contribution-input propagates a failing jq assembly as a non-zero exit"
 }
 
+# A backlog of thousands of rows, almost none of which carry a link or a captain
+# hold. The poll must render only the rows it can use, never the whole backlog.
+write_large_backlog() {  # <home> <filler-rows>
+  local home=$1 filler=$2 i
+  {
+    printf '%s\n' '## In flight'
+    printf '%s\n' '- [ ] linked-task - Linked work https://github.com/o/r/pull/7 (repo: alpha) (kind: ship) (since 2026-07-07)'
+    printf '%s\n' '- [ ] held-task - Held work (repo: alpha) (kind: ship) (since 2026-12-01) (hold: Pick the scope) (hold-kind: captain)'
+    printf '%s\n' '  Captain hold set: 2026-12-02' '  A second body line stays with its row.'
+    printf '%s\n' '- [ ] blocked-held - Blocked hold (repo: alpha) (kind: ship) (since 2026-12-01) (hold: Wait on the base) (hold-kind: captain) blocked-by: open-blocker'
+    printf '%s\n' '- [ ] open-blocker - Filler that blocks the held row (repo: alpha) (kind: ship) (since 2026-12-01)'
+    printf '%s\n' '- **starred-link** - Starred row https://github.com/o/r/issues/9 (repo: alpha) (kind: ship)'
+    printf '%s\n' '## Queued'
+    printf '%s\n' 'A free-form line that is not a row' '  an indented line after free text belongs to nobody'
+    for ((i = 1; i <= filler; i++)); do
+      printf '%s\n' "- [ ] filler-$i - Filler item $i (repo: alpha) (kind: ship) (priority: 2) (since 2026-07-07)" "  body of filler $i"
+    done
+    printf '%s\n' '## Done'
+    for ((i = 1; i <= filler; i++)); do
+      printf '%s\n' "- [x] done-$i - Finished item $i (repo: alpha) (kind: ship) (done 2026-07-07)"
+    done
+  } > "$home/data/backlog.md"
+}
+
+test_contribution_input_runs_a_bounded_number_of_processes() {
+  local home fakebin real_jq n log out
+  home=$(make_home bounded-processes)
+  write_large_backlog "$home" 200
+  for n in $(seq 1 30); do
+    printf 'worktree=%s/wt\nkind=ship\npr=https://github.com/o/r/pull/%s\npr_head=%s\n' \
+      "$home" "$n" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > "$home/state/task$n.meta"
+  done
+  fakebin=$(fm_fakebin "$home")
+  real_jq=$(command -v jq) || fail "real jq not found to wrap"
+  log=$home/jq-calls
+  printf '#!/bin/sh\necho call >> "%s"\nexec "%s" "$@"\n' "$log" "$real_jq" > "$fakebin/jq"
+  chmod +x "$fakebin/jq"
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --contribution-input) || fail "contribution-input failed with thirty live tasks"
+  printf '%s' "$out" | jq -e '(.tasks | length) == 30 and (.tasks[0].pr.url | startswith("https://"))' >/dev/null \
+    || fail "the task list lost entries"
+  # The count is the same for 30 tasks as for 1: backlog parse, task list, final assembly.
+  [ "$(wc -l < "$log")" -le 4 ] || fail "contribution-input ran $(wc -l < "$log") jq processes, expected at most 4 however many tasks and rows exist"
+  pass "contribution-input runs a bounded number of jq processes regardless of task and backlog size"
+}
+
 test_contribution_input_propagates_jq_failure
+test_contribution_input_runs_a_bounded_number_of_processes
