@@ -92,9 +92,9 @@
 # that flow analysis knows is safe, as in --fast.
 #
 # Every source-following root is linted from a private copy in which each
-# library is followed once instead of once per source command. This preserves
-# the root and source findings while reducing repeated library analysis; runtime
-# effects of repeated sources are outside this copy's model.
+# library is followed once instead of once per source command. This reduces
+# repeated library analysis and preserves the root's own findings, but repeated
+# source effects are outside this copy's semantic model.
 #
 # If a source-following root in a required-bounds run exits with a memory
 # failure, it is retried once without --external-sources under the same memory
