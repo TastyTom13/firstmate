@@ -28,7 +28,8 @@
 # plane"), the poll wakes only for listed senders; new mail from anyone else
 # is counted and left unread without a wake. A poll whose new mail was all
 # filtered is a no-op here, and a wake line adds "; N filtered" when the same
-# poll filtered other mail.
+# poll filtered other mail. FM_MAIL_SKIP_SUBJECT filters the same way, and the
+# poll's invalid-pattern report joins this check's one line.
 #
 # Reporting keeps state/.mail-check as the news key, but prints whenever
 # the poll is not a proven no-op. A proven no-op is a repeated identical
@@ -90,7 +91,8 @@ Usage:
 
 Mail configuration (FM_MAIL_USER, FM_MAIL_PASS, FM_IMAP_HOST, FM_SMTP_HOST,
 FM_IMAP_PORT, FM_SMTP_PORT) and the optional FM_MAIL_WAKE_FROM sender
-allow-list are read from <FM_HOME>/.env by fm-mail.sh, while
+allow-list and FM_MAIL_SKIP_SUBJECT pattern are read from <FM_HOME>/.env by
+fm-mail.sh, while
 FM_MAIL_CHECK_BUDGET comes from the environment, else <FM_HOME>/.env, read by
 fm-mail-check.sh itself.
 See docs/configuration.md "Mail plane" for the schema.
@@ -162,6 +164,8 @@ BUDGET_NOTE=
 # dropped, and an empty failure gets a truth-stating fallback.
 poll_summary() {
   local rc=$1 out=$2 line
+  # The invalid-pattern report travels separately and never names the failure.
+  out=$(printf '%s\n' "$out" | sed '/^fm-mail: FM_MAIL_SKIP_SUBJECT /d')
   # First-line selectors must still drain the stream: head/quiet grep can
   # close a large poll's pipe early and add a Broken pipe diagnostic.
   line=$(printf '%s\n' "$out" | sed -n '/^fm-mail: woke for /d; s/^fm-mail: //p' | sed -n '1p')
@@ -230,7 +234,7 @@ poll_has_publication_evidence() {
 }
 
 action_check() {
-  local out rc line filtered woken_before queued=0
+  local out rc line filtered note woken_before queued=0
   mkdir -p "$STATE" || return 1
   woken_before=$(mktemp) || woken_before=
   if [ -n "$woken_before" ]; then
@@ -260,6 +264,11 @@ action_check() {
     else
       line=
     fi
+  fi
+  # An unusable skip pattern is reported whatever else the poll found.
+  note=$(printf '%s\n' "${out:-}" | sed -n 's/^fm-mail: \(FM_MAIL_SKIP_SUBJECT .*\)/\1/p' | sed -n '1p')
+  if [ -n "$note" ]; then
+    line="${line:+$line; }$note"
   fi
   # A rejected budget is a real condition of this poll, so it travels on the
   # same line the record dedupes rather than on the stderr the watcher drops.

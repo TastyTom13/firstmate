@@ -59,6 +59,9 @@
 # degraded message (sender unknown) and a recovered retry still wake. Unset or
 # empty, every new message wakes.
 #
+# Subject skip: FM_MAIL_SKIP_SUBJECT is an optional extended regular
+# expression (docs/configuration.md "Mail plane" owns its behavior).
+#
 # Deployment - credentials and endpoints are read from the environment,
 # filling missing keys from the gitignored $FM_HOME/.env (same convention
 # as the Relay/FMX token; env wins). Add these four required values, plus
@@ -72,6 +75,7 @@
 #   FM_MAIL_TIMEOUT=<seconds>    (default 20; IMAP/SMTP socket timeout)
 #   FM_MAIL_BODY_MAX=<chars>     (default 20000; full-body read bound)
 #   FM_MAIL_WAKE_FROM=<list>     (optional poll allow-list, see below)
+#   FM_MAIL_SKIP_SUBJECT=<ere>   (optional poll subject skip, see below)
 # FM_HOME falls back to the repo root when unset. This script carries no secret
 # and no default endpoint that could resolve against a wrong home; FM_MAIL_USER,
 # FM_MAIL_PASS, FM_IMAP_HOST, and FM_SMTP_HOST are always required, and
@@ -254,6 +258,22 @@ mail_wake_allowed() {
     esac
   done
   return 1
+}
+
+mail_subject_skipped() {
+  # $1 = decoded subject, $2 = pattern; 0 when the pattern matches the subject
+  # once its leading Re:/Fwd: prefixes are gone. An empty pattern matches none.
+  local subject=$1 pattern=$2
+  [ -n "$pattern" ] || return 1
+  while :; do
+    subject="${subject#"${subject%%[![:space:]]*}"}"
+    case "$subject" in
+      [Rr][Ee]:*) subject="${subject#???}" ;;
+      [Ff][Ww][Dd]:*) subject="${subject#????}" ;;
+      *) break ;;
+    esac
+  done
+  grep -Eiq -e "$pattern" <<< "$subject"
 }
 
 mail_retry_add() {
@@ -549,7 +569,16 @@ mail_poll() {
   # interrupted between its phases (mail_heal), so an overlapping poll or an
   # interrupted run can never lose a mail. wake_for owns the remaining
   # kill-window duplicate residual.
-  local list generation first_line uid fr subj status woke=0 filtered=0 need_wake line wake_rc=0
+  local list generation first_line uid fr subj status route woke=0 filtered=0 need_wake line wake_rc=0
+  local skip_re=${FM_MAIL_SKIP_SUBJECT:-} skip_rc=0 skipped=0 skip=0
+  if [ -n "$skip_re" ]; then
+    # grep exits above 1 only for a pattern it cannot use.
+    grep -Eq -e "$skip_re" </dev/null 2>/dev/null || skip_rc=$?
+    if [ "$skip_rc" -gt 1 ]; then
+      echo "fm-mail: FM_MAIL_SKIP_SUBJECT is not a valid extended regular expression; no mail is skipped by subject" >&2
+      skip_re=
+    fi
+  fi
   if [ ! -f "$SCRIPT_DIR/fm-wake-lib.sh" ]; then
     echo "fm-mail: $SCRIPT_DIR/fm-wake-lib.sh missing; cannot poll" >&2
     return 1
@@ -602,6 +631,7 @@ mail_poll() {
     fr=$(printf '%s\n' "$line" | cut -f3)
     subj=$(printf '%s\n' "$line" | cut -f4)
     status=$(printf '%s\n' "$line" | cut -f5)
+    route=$(printf '%s\n' "$line" | cut -f6)
     [ -z "$uid" ] && continue
     [ -z "$status" ] && status=ok
     need_wake=0
@@ -626,8 +656,17 @@ mail_poll() {
         fi
         ;;
     esac
-    if [ "$need_wake" -eq 1 ] && [ "$status" = ok ] && ! mail_wake_allowed "$fr"; then
-      # A sender outside FM_MAIL_WAKE_FROM is counted once in the cursor so it
+    skip=0
+    if [ "$need_wake" -eq 1 ] && [ "$status" = ok ]; then
+      if ! mail_wake_allowed "$fr"; then
+        skip=1
+      elif [ "$route" != toss ] && mail_subject_skipped "$subj" "$skip_re"; then
+        skip=1
+        skipped=$((skipped + 1))
+      fi
+    fi
+    if [ "$skip" -eq 1 ]; then
+      # A filtered message is counted once in the cursor so it
       # neither wakes nor stays a new candidate that crowds the bounded header
       # window on every later poll. The message itself stays unread.
       if ! printf '%s\n' "$uid" >> "$CURSOR"; then
@@ -686,7 +725,9 @@ mail_poll() {
     fi
   done <<< "$list"
   fm_lock_release "$STATE_DIR/.mail-seen.lock"
-  if [ "$filtered" -gt 0 ]; then
+  if [ "$skipped" -gt 0 ]; then
+    echo "fm-mail: filtered $filtered new mail by FM_MAIL_WAKE_FROM or FM_MAIL_SKIP_SUBJECT"
+  elif [ "$filtered" -gt 0 ]; then
     echo "fm-mail: filtered $filtered new mail from senders outside FM_MAIL_WAKE_FROM"
   elif [ "$woke" -eq 0 ]; then
     echo "fm-mail: no new mail"

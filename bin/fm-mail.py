@@ -35,7 +35,7 @@ import email.policy
 import smtplib
 from email.header import decode_header, make_header
 from email.message import EmailMessage
-from email.utils import formatdate
+from email.utils import formatdate, getaddresses
 from html.parser import HTMLParser
 
 USER = os.environ['FM_MAIL_USER']
@@ -631,15 +631,19 @@ def cmd_poll_list():
                 idate = clean(dec(mi.get('Date')))
                 subj = clean(dec(mi.get('Subject')))
                 fr = clean(dec(mi.get('From')))
+                route = 'toss' if any(
+                    addr.split('@')[0].lower().endswith('+toss')
+                    for _, addr in getaddresses([str(v) for v in mi.get_all('To', [])])
+                ) else ''
             except Exception:
                 if is_retry:
                     continue
                 out.append((clean(u), '', '(no header)',
-                            'unfetchable header - see fm-mail read', 'degraded'))
+                            'unfetchable header - see fm-mail read', 'degraded', ''))
                 new_emitted += 1
                 continue
             status = 'retry' if is_retry else 'ok'
-            out.append((uid, idate, fr, subj, status))
+            out.append((uid, idate, fr, subj, status, route))
             if is_retry:
                 retry_emitted += 1
                 if first_retry_emitted_index == -1:
@@ -649,7 +653,7 @@ def cmd_poll_list():
         # Finish every IMAP round-trip before emit or persist so a hung
         # logout cannot run after the retry-scan position advances. Then emit
         # the mailbox generation guard and each message row (uid, date, from,
-        # subject, status) so the bash layer diffs against the cursor and the
+        # subject, status, route) so the bash layer diffs against the cursor and the
         # retry set. Flush stdout before persisting: under a pipe CPython
         # block-buffers, and a timeout kill would otherwise discard unflushed
         # rows after the position had already advanced. An interruption
@@ -665,8 +669,8 @@ def cmd_poll_list():
             pass
         m = None
         print('uidvalidity\t%s' % uidv)
-        for uid, idate, fr, subj, status in out:
-            print('%s\t%s\t%s\t%s\t%s' % (uid, idate, fr, subj, status))
+        for row in out:
+            print('\t'.join(row))
         sys.stdout.flush()
         # The retry-scan cursor must keep marching so every retry uid is
         # reachable, but it must never advance past a uid whose wake did not
