@@ -2437,7 +2437,7 @@ test_local_memory_cap_stops_shellcheck_and_names_the_root() {
 }
 
 test_local_memory_cap_falls_back_to_two_smaller_passes() {
-  local tmp fakebin out rc root
+  local tmp fakebin out rc root hog
   tmp=$(fm_test_tmproot fm-lint-cap-passes)
   fakebin=$(fm_fakebin "$tmp")
   fm_lint_stub_hog "$fakebin"
@@ -2498,6 +2498,27 @@ SH
   assert_contains "$out" "SC2154" "the source-aware finding was lost"
   assert_not_contains "$out" "lib_value is referenced" "the library definition was lost"
   assert_contains "$out" "SC2319" "the flow finding was lost"
+
+  # A library first used in a subshell and again at top level stays assigned
+  # there, whether or not the flow pass fits.
+  cat > "$repo/bin/scope.sh" <<'SH'
+#!/usr/bin/env bash
+D=$(dirname "$0")
+(
+  # shellcheck source=bin/lib.sh
+  . "$D/lib.sh"
+)
+# shellcheck source=bin/lib.sh
+. "$D/lib.sh"
+echo "$lib_value"
+SH
+  for hog in '^yes on ' ' on '; do
+    out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=196608 \
+      FM_REAL_SHELLCHECK="$real" FM_TEST_HOG="$hog" \
+      FM_TEST_HOG_PID="$tmp/pids" FM_TEST_CALL_LOG="$tmp/calls" \
+      "$repo/bin/fm-lint.sh" bin/scope.sh 2>&1) \
+      || fail "a subshell use of a library hid its later top-level use (over the cap: $hog)"$'\n'"$out"
+  done
   pass "a capped root keeps its source-aware and flow findings through two smaller passes"
 }
 
@@ -2542,6 +2563,7 @@ test_each_source_is_followed_once_per_root() {
       "$((level + 1))" "$((level + 1))" "$((level + 1))" "$((level + 1))" > "$repo/bin/l$level.sh"
   done
   printf '#!/usr/bin/env bash\ndeep_value=1\n' > "$repo/bin/l6.sh"
+  # shellcheck disable=SC2016 # The fixture expands this, not this test.
   printf '#!/usr/bin/env bash\n. "$D/bin/l1.sh"\nplain_value=1\n' > "$repo/bin/plain.sh"
   cat > "$repo/bin/root.sh" <<'SH'
 #!/usr/bin/env bash

@@ -82,10 +82,9 @@
 # Without FM_LINT_REQUIRE_BOUNDS (a local developer lint, where hosts like
 # macOS cannot apply the address-space limit at all) there is no deadline, and
 # a watchdog samples each ShellCheck process's resident memory and stops it
-# past FM_LINT_ROOT_RSS_KIB (default 655360 = 640 MiB, and a quarter more for a
-# pass without flow analysis). A stopped root is named and checked again in two
-# smaller passes: flow analysis without sources, then sources without flow
-# analysis. Flow analysis is ShellCheck's extended analysis, the main memory
+# past FM_LINT_ROOT_RSS_KIB (default 921600 = 900 MiB). A stopped root is named
+# and checked again in two smaller passes: flow analysis without sources, then
+# sources without flow analysis. Flow analysis is ShellCheck's extended analysis, the main memory
 # cost, because it covers every sourced library too although only the root's
 # findings are reported. A pass that still does not fit is skipped and named in
 # the output, and CI still runs the whole analysis; a root that fits in neither
@@ -97,9 +96,8 @@
 # same; the repeated copies only cost memory.
 #
 # If a source-following root in a required-bounds run exits with a memory
-# failure, it is retried once
-# without --external-sources under the same memory limit and only the time
-# left in that root's original deadline; with under a second left, the
+# failure, it is retried once without --external-sources under the same memory
+# limit and only the time left in that root's original deadline; with under a second left, the
 # memory failure stands without a retry. A clean retry passes
 # with an explicit memory-fallback reason and warning; only the same
 # cross-file-dependent codes omitted in local no-source lint are excluded.
@@ -376,9 +374,9 @@ fm_lint_source_once() {  # <path> <dir> <scope> <shard-out>
 }
 
 # Run one command and stop it once its resident memory passes the limit. macOS
-# has no enforceable address-space limit, so this samples the process instead:
-# ShellCheck can grow well past the limit between two samples, which is why
-# the default limit sits below the 1 GB it protects. A stopped command exits
+# has no enforceable address-space limit, so this samples the process every few
+# milliseconds instead. ShellCheck can still grow a little between two samples,
+# which is why the default limit sits below the 1 GB it protects. A stopped command exits
 # 251, the status of a refused GHC heap, so it classifies as memory. A process
 # that cannot be measured is stopped as limit-unavailable (97) rather than left
 # unwatched. The peak is recorded in the format fm_lint_root_rss reads.
@@ -386,7 +384,7 @@ fm_lint_source_once() {  # <path> <dir> <scope> <shard-out>
 FM_LINT_RSS_CAP_PERL='
   use strict; use warnings; use POSIX qw(:sys_wait_h);
   my ($limit, $rss_file, @command) = @ARGV;
-  my ($pid, $signal, $peak, $missed, $delay) = (0, 0, 0, 0, 0.01);
+  my ($pid, $signal, $peak, $missed) = (0, 0, 0, 0);
   my %number = (HUP => 1, INT => 2, TERM => 15);
   for my $name (keys %number) { $SIG{$name} = sub { $signal ||= $number{$name} } }
   $pid = fork;
@@ -403,11 +401,20 @@ FM_LINT_RSS_CAP_PERL='
     exit $status;
   }
   sub stop { kill "KILL", $pid; waitpid($pid, 0) }
+  # proc_info(PROC_PIDINFO, pid, PROC_PIDTASKINFO) on macOS costs microseconds
+  # where a ps process costs milliseconds; ps stays the fallback.
+  my $poll = 0.005;
   sub resident {
     if (open(my $status, "<", "/proc/$pid/status")) {
       while (<$status>) { return $1 if /^VmRSS:\s+(\d+)/ }
       return 0;
     }
+    if ($^O eq "darwin") {
+      my $info = "\0" x 96;
+      my $size = eval { syscall(336, 2, $pid + 0, 4, 0, $info, 96) } || 0;
+      return int((unpack("Q2", $info))[1] / 1024) if $size == 96;
+    }
+    $poll = 0.05;
     my $value = qx(ps -o rss= -p $pid 2>/dev/null);
     return $value =~ /(\d+)/ ? $1 : 0;
   }
@@ -429,8 +436,7 @@ FM_LINT_RSS_CAP_PERL='
       print STDERR "fm-lint: stopped ShellCheck on $command[-1]: its memory use could not be measured\n";
       finish(97);
     }
-    select(undef, undef, undef, $delay);
-    $delay = $delay * 1.5 > 0.05 ? 0.05 : $delay * 1.5;
+    select(undef, undef, undef, $poll);
   }
 '
 
@@ -439,14 +445,8 @@ FM_LINT_RSS_CAP_PERL='
 # resident-memory cap otherwise, returning its exit status in FM_LINT_LAST_RC.
 FM_LINT_ROOT_DIR=$ROOT
 fm_lint_exec_root() {  # <path> <stdout-file> <stderr-file> <rss-file> <seconds> <args...>
-  local path=$1 root_out=$2 root_err=$3 rss_file=$4 seconds=$5 invocation_rc=0 arg
-  local rss_limit=${FM_LINT_INTERNAL_RSS_KIB:-0}
+  local path=$1 root_out=$2 root_err=$3 rss_file=$4 seconds=$5 invocation_rc=0
   shift 5
-  # Memory jumps most between two samples during flow analysis, so a pass
-  # without it can safely be stopped a quarter later.
-  for arg in "$@"; do
-    [ "$arg" != --extended-analysis=false ] || rss_limit=$((rss_limit * 5 / 4))
-  done
   if [ "${FM_LINT_INTERNAL_BOUNDED:-none}" != none ]; then
     # The watchdog runs in a process group of its own (the same setpgrp hop the
     # workers use), so the owner's TERM-then-KILL group sweep cannot kill it
@@ -466,7 +466,7 @@ fm_lint_exec_root() {  # <path> <stdout-file> <stderr-file> <rss-file> <seconds>
     FM_LINT_WORKER_RUN_PID=
   else
     ( cd "$FM_LINT_ROOT_DIR" && exec "${FM_LINT_PERL_BIN:-perl}" -e "$FM_LINT_RSS_CAP_PERL" \
-        "$rss_limit" "$rss_file" \
+        "$FM_LINT_INTERNAL_RSS_KIB" "$rss_file" \
         "$FM_LINT_SHELLCHECK" "$@" -- "$path" ) > "$root_out" 2> "$root_err" &
     FM_LINT_WORKER_RUN_PID=$!
     wait "$FM_LINT_WORKER_RUN_PID" || invocation_rc=$?
@@ -495,9 +495,11 @@ fm_lint_capped_pass() {  # <path> <file-prefix> <shard-out> <drop> <args...>
 
 # Check a root that went over the local memory cap in passes that each need less
 # memory. With source following there are two: flow analysis of the root alone,
-# and sources without flow analysis, each library followed once. The first owns
-# the codes the second misjudges (SC2030, SC2031, SC2086); the second owns the
-# cross-file codes and unassigned names (SC2154). Without source following the
+# and sources without flow analysis. The first owns the codes that need flow
+# (SC2086) or subshell scope (SC2030, SC2031), so the second can follow each
+# library once for the whole root; when the first does not fit, the second keeps
+# subshell scope and reports them itself. The second owns the cross-file codes
+# and unassigned names (SC2154). Without source following the
 # only smaller pass is one without flow analysis. A root must complete at least
 # one pass; one that does not fit is skipped and named, because CI still runs
 # the whole analysis. A finding both passes see is printed twice.
@@ -512,8 +514,10 @@ fm_lint_capped_root() {  # <path> <file-prefix> <shard-out>
       --exclude="$LOCAL_NOX_EXCLUDE,SC2154"
     flow_rc=$FM_LINT_LAST_RC
     flow_reason=$FM_LINT_PASS_REASON
-    [ "$flow_reason" = memory ] || other_codes=--exclude=SC2030,SC2031,SC2086
-    fm_lint_source_once "$path" "$prefix.src" root "$shard_out"
+    if [ "$flow_reason" != memory ]; then
+      other_codes=--exclude=SC2030,SC2031,SC2086
+      fm_lint_source_once "$path" "$prefix.src" root "$shard_out"
+    fi
   fi
   if [ "$flow_reason" = memory ]; then
     printf 'fm-lint: %s: flow analysis skipped, it does not fit the memory cap; CI still runs it\n' \
@@ -1424,10 +1428,9 @@ ROOT_GRACE=${FM_LINT_ROOT_GRACE:-5}
 # above about 3 GiB resident are reduction candidates,
 # bin/fm-pending-reply-lib.sh first (its separate dedup fix is PR 5753).
 ROOT_MEMORY_KIB=${FM_LINT_ROOT_MEMORY_KIB:-12582912}
-# 640 MiB resident per local ShellCheck process with flow analysis, and 800 MiB
-# without. Flow analysis was measured 44 percent past its limit before it could
-# be stopped, so these keep the real peak under 1 GB.
-ROOT_RSS_KIB=${FM_LINT_ROOT_RSS_KIB:-655360}
+# 900 MiB resident per local ShellCheck process: under 1 GB with room for what a
+# process can grow between two samples of the watchdog.
+ROOT_RSS_KIB=${FM_LINT_ROOT_RSS_KIB:-921600}
 for bound_pair in \
   "FM_LINT_ROOT_SECONDS=$ROOT_SECONDS" \
   "FM_LINT_ROOT_GRACE=$ROOT_GRACE" \
