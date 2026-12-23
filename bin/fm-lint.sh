@@ -92,9 +92,17 @@
 # that flow analysis knows is safe, as in --fast.
 #
 # Every source-following root is linted from a private copy in which each
-# library is followed once instead of once per source command. This reduces
-# repeated library analysis and preserves the root's own findings, but repeated
-# source effects are outside this copy's semantic model.
+# library is followed once instead of once per source command. A library that
+# the root itself loads again is read again, so that load counts. One limit is
+# accepted: a load that comes only through another library is not seen when the
+# root already loaded that library. If the root changed one of its names in
+# between, a finding can be an extra false alarm or can go missing without
+# notice. Measured cases, where "load again" is through another library and each
+# ends in a use of the name:
+#   - load, unset, load again: extra false alarm (SC2086).
+#   - load a number, set text with a space, load again: extra false alarm (SC2086).
+#   - load text with a space, set a number, load again: the real SC2086 is missing.
+#   - load, load again in a subshell, load again: extra false alarm (SC2031).
 #
 # If a source-following root in a required-bounds run exits with a memory
 # failure, it is retried once without --external-sources under the same memory
@@ -270,12 +278,13 @@ fm_lint_classify_root() {  # <rc> <root-stderr-file>
 # Copy a root and everything it sources into <dir> so that ShellCheck follows
 # each library once. ShellCheck pastes a library in again at every source
 # command, so one reached along many chains is otherwise parsed and analyzed
-# many times for one root. The first analysis is retained and repeated library
-# references use an empty copy where the copier has already seen that library.
+# many times for one root. A library the root itself loads again gets its own
+# copy again; any other repeated library reference uses an empty copy.
 # Line numbers and the root's own text stay the same apart from directive targets.
 #   - Copies live in <dir>/.src/<tree>/, one tree per source command in the root.
 #   - With scope "subshell", a use inside a subshell gets a tree of its own,
-#     because what it assigns is lost outside; other uses share what was seen.
+#     because what it assigns is lost outside, and does not count as seen for
+#     later uses; other uses share what was seen.
 #     With scope "root" each library is followed once for the whole root.
 #   - A source command without a directive is followed too when ShellCheck would
 #     follow it: a repo-relative path behind at most one leading variable. In
@@ -349,7 +358,14 @@ FM_LINT_SOURCE_ONCE_PERL='
     my ($target, $tree, $seen, $nested) = @_;
     if (!defined $tree) {
       $tree = $trees++;
-      $seen = { $root => 1 } if $nested;
+      my $again = $scope eq "subshell" && $seen->{$target};
+      if ($nested || $again) {
+        my %own = ($root => 1);
+        my $to = ".src/$tree/$target";
+        copy($target, $to, $tree, \%own);
+        delete @shared{grep { $_ ne $root } keys %own} if $nested;
+        return $to;
+      }
     }
     return "/dev/null" if $seen->{$target};
     my $to = ".src/$tree/$target";
@@ -516,6 +532,8 @@ fm_lint_capped_root() {  # <path> <file-prefix> <shard-out>
     flow_reason=$FM_LINT_PASS_REASON
     if [ "$flow_reason" != memory ]; then
       other_codes=--exclude=SC2030,SC2031,SC2086
+      printf 'fm-lint: %s: the smaller passes do not check subshell-scope findings (SC2030, SC2031) on library names\n' \
+        "$path" >> "$shard_out"
       fm_lint_source_once "$path" "$prefix.src" root "$shard_out"
     fi
   fi

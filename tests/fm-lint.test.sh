@@ -2453,6 +2453,8 @@ test_local_memory_cap_falls_back_to_two_smaller_passes() {
     || fail "the capped root was not checked in the two smaller passes"$'\n'"$(cat "$tmp/calls")"
   assert_contains "$out" "$root was over the memory cap" "the capped root was not named"
   assert_not_contains "$out" "skipped" "a completed pass was reported as skipped"
+  assert_contains "$out" "$root: the smaller passes do not check subshell-scope findings (SC2030, SC2031) on library names" \
+    "the unchecked subshell-scope findings were not disclosed"
   awk -F '\t' '$1 == "end" && $9 == 0 && $10 == "memory-fallback" { found=1 } END { exit !found }' \
     "$tmp/both.roots.tsv" || fail "the capped root was not recorded as a fallback"
 
@@ -2463,6 +2465,8 @@ test_local_memory_cap_falls_back_to_two_smaller_passes() {
     "$LINT" "$root" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "a root whose flow analysis never fits failed instead of being named"$'\n'"$out"
   assert_contains "$out" "$root: flow analysis skipped" "the skipped flow analysis was not disclosed"
+  assert_not_contains "$out" "do not check subshell-scope findings" \
+    "a pass that keeps subshell scope was reported as not checking it"
 
   rc=0
   out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=65536 \
@@ -2607,6 +2611,60 @@ SH
     "$tmp/lint.roots.tsv" || fail "the source-once root exceeded the forced RSS cap"
   pass "each library is followed once per root without losing its definitions"
 }
+
+# A library the root loads again must give the findings plain ShellCheck gives:
+# the later load sets its names again.
+test_library_the_root_loads_again_is_read_again() {
+  local tmp fakebin repo real name expected out rc
+  if ! pinned_ready; then
+    pass "SKIP (ShellCheck $REQUIRED not resolved): repeated root load check"
+    return
+  fi
+  tmp=$(fm_test_tmproot fm-lint-load-again)
+  fakebin=$(fm_fakebin "$tmp")
+  fm_lint_stub_git "$fakebin"
+  real=$(command -v shellcheck)
+  repo="$tmp/repo"
+  fm_lint_stub_repo "$repo"
+  printf '#!/usr/bin/env bash\nlib_value=1\n' > "$repo/bin/number.sh"
+  printf '#!/usr/bin/env bash\nlib_value="a b"\n' > "$repo/bin/text.sh"
+  # shellcheck disable=SC2016 # The fixtures expand these, not this test.
+  {
+    printf '#!/usr/bin/env bash\nD=x\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\n%s\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\necho $lib_value\n' \
+      number number 'unset lib_value' number number > "$repo/bin/unset.sh"
+    printf '#!/usr/bin/env bash\nD=x\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\n%s\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\necho $lib_value\n' \
+      number number 'lib_value="c d"' number number > "$repo/bin/to-number.sh"
+    printf '#!/usr/bin/env bash\nD=x\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\n%s\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\necho $lib_value\n' \
+      text text 'lib_value=1' text text > "$repo/bin/to-text.sh"
+  }
+  cat > "$repo/bin/subshell.sh" <<'SH'
+#!/usr/bin/env bash
+D=x
+# shellcheck source=bin/number.sh
+. "$D/number.sh"
+(
+  . "$D/bin/number.sh"
+  echo "$lib_value"
+)
+again() {
+  # shellcheck source=bin/number.sh
+  . "$D/number.sh"
+}
+again
+echo "$lib_value"
+SH
+  for name in unset:0 to-number:0 to-text:1 subshell:0; do
+    expected=${name#*:}
+    name=${name%:*}
+    rc=0
+    out=$(PATH="$fakebin:$(dirname "$real"):$PATH" FM_LINT_JOBS=1 FM_TEST_GIT_BRANCH=feature \
+      "$repo/bin/fm-lint.sh" "bin/$name.sh" 2>&1) || rc=$?
+    [ "$rc" -eq "$expected" ] \
+      || fail "bin/$name.sh: the second load was not read (exit $rc, expected $expected)"$'\n'"$out"
+    [ "$expected" -eq 0 ] || assert_contains "$out" "SC2086" "the real quoting finding is missing"
+  done
+  pass "a library the root loads again is read again"
+}
 test_seeded_module_boundary_parity() {
   if ! pinned_ready; then
     pass "SKIP (ShellCheck $REQUIRED not resolved): seeded source-boundary parity check"
@@ -2712,6 +2770,7 @@ test_local_memory_cap_stops_shellcheck_and_names_the_root
 test_local_memory_cap_falls_back_to_two_smaller_passes
 test_local_memory_cap_in_changed_mode_drops_only_flow_analysis
 test_each_source_is_followed_once_per_root
+test_library_the_root_loads_again_is_read_again
 test_seeded_module_boundary_parity
 test_changed_mode_lints_only_the_changed_file
 test_ci_forces_full_lint_even_with_empty_diff
