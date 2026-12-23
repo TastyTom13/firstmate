@@ -2547,25 +2547,24 @@ test_local_memory_cap_in_changed_mode_drops_only_flow_analysis() {
 }
 
 test_each_source_is_followed_once_per_root() {
-  local tmp fakebin repo out rc level real
+  local tmp fakebin repo out rc level real root
   tmp=$(fm_test_tmproot fm-lint-source-once)
   fakebin=$(fm_fakebin "$tmp")
+  fm_lint_stub_git "$fakebin"
   repo="$tmp/repo"
   fm_lint_stub_repo "$repo"
-  # Each level sources the next one twice, so following every directive visits
-  # the last library 2^6 times. The here-document holds a directive that is
-  # text, which must not count as the first visit. plain.sh is sourced without
-  # a directive, which ShellCheck follows as well. The subshell's own copy must
-  # not hide the later use at top level.
+  # Each level sources the next one twice. A real ShellCheck invocation should
+  # still follow each library once, keeping this chain below the forced cap.
   for level in 1 2 3 4 5; do
     # shellcheck disable=SC2016 # The fixture expands these, not this test.
     printf '#!/usr/bin/env bash\n# shellcheck source=bin/l%s.sh\n. "$D/l%s.sh"\n# shellcheck source=bin/l%s.sh\n. "$D/l%s.sh"\n' \
       "$((level + 1))" "$((level + 1))" "$((level + 1))" "$((level + 1))" > "$repo/bin/l$level.sh"
   done
   printf '#!/usr/bin/env bash\ndeep_value=1\n' > "$repo/bin/l6.sh"
-  # shellcheck disable=SC2016 # The fixture expands this, not this test.
+  # shellcheck disable=SC2016 # The fixture expands these, not this test.
   printf '#!/usr/bin/env bash\n. "$D/bin/l1.sh"\nplain_value=1\n' > "$repo/bin/plain.sh"
-  cat > "$repo/bin/root.sh" <<'SH'
+  root="$repo/bin/root.sh"
+  cat > "$root" <<'SH'
 #!/usr/bin/env bash
 D=$(dirname "$0")
 cat <<'TEXT'
@@ -2584,42 +2583,14 @@ TEXT
 . "$D/bin/plain.sh"
 echo "$deep_value$plain_value" $absent_value
 SH
-  # Follow directives the way ShellCheck does and log every file it would read.
-  cat > "$fakebin/shellcheck" <<'SH'
-#!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  printf 'version: 0.11.0\n'
-  exit 0
-fi
-walk() {
-  local next
-  [ -s "$1" ] || return 0
-  printf '%s\n' "${1##*/}" >> "$FM_TEST_CALL_LOG"
-  while IFS= read -r next; do
-    walk "$next"
-  done < <(awk '
-    /^cat <</ { skip=1 }
-    /^TEXT$/ { skip=0 }
-    skip { next }
-    sub(/^ *# shellcheck source=/, "") { print; directed=1; next }
-    /^ *\. / { if (!directed && match($0, /\/[^"]*/)) print "." substr($0, RSTART, RLENGTH); directed=0 }
-  ' "$1")
-}
-walk "${!#}"
-SH
-  chmod +x "$fakebin/shellcheck"
-  : > "$tmp/calls"
-  out=$(PATH="$fakebin:$PATH" FM_TEST_CALL_LOG="$tmp/calls" "$repo/bin/fm-lint.sh" bin/root.sh 2>&1) \
-    || fail "linting a repeated source chain failed"$'\n'"$out"
-  [ "$(LC_ALL=C sort "$tmp/calls")" = "$(printf '%s.sh\n' l1 l1 l2 l2 l3 l3 l4 l4 l5 l5 l6 l6 plain root)" ] \
-    || fail "a library was not followed once at top level and once in the subshell"$'\n'"$(sort "$tmp/calls" | uniq -c)"
   if ! pinned_ready; then
     pass "SKIP (ShellCheck $REQUIRED not resolved): follow-once finding check"
     return
   fi
   real=$(command -v shellcheck)
   rc=0
-  out=$(PATH="$(dirname "$real"):$PATH" "$repo/bin/fm-lint.sh" bin/root.sh 2>&1) || rc=$?
+  out=$(PATH="$fakebin:$(dirname "$real"):$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=65536 \
+    FM_TEST_GIT_BRANCH=feature "$repo/bin/fm-lint.sh" --telemetry "$tmp/lint.tsv" bin/root.sh 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "the real finding did not fail lint (exit $rc)"$'\n'"$out"
   assert_contains "$out" "In bin/root.sh line 17:" "the finding lost its file name or line number"
   assert_contains "$out" "absent_value is referenced but not assigned" "the root's own finding was lost"
@@ -2627,9 +2598,11 @@ SH
   assert_not_contains "$out" "plain_value is referenced" "the directive-less library's definition was lost"
   assert_not_contains "$out" "SC2031" "the subshell's copy hid the top-level definition"
   assert_not_contains "$out" "SC1091" "a kept source was not found"
+  assert_not_contains "$out" "bin/root.sh was over the memory cap" "the once-per-root source traversal exceeded the cap"
+  awk -F '\t' -v root=bin/root.sh '$1 == "end" && $3 == root && ($10 == "findings" || $10 == "ok") { found=1 } END { exit !found }' \
+    "$tmp/lint.roots.tsv" || fail "the source-once root exceeded the forced RSS cap"
   pass "each library is followed once per root without losing its definitions"
 }
-
 test_seeded_module_boundary_parity() {
   if ! pinned_ready; then
     pass "SKIP (ShellCheck $REQUIRED not resolved): seeded source-boundary parity check"
