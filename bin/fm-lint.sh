@@ -87,8 +87,8 @@
 # sources without flow analysis. Flow analysis is ShellCheck's extended analysis, the main memory
 # cost, because it covers every sourced library too although only the root's
 # findings are reported. A pass that still does not fit is skipped and named in
-# the output, and CI still runs the whole analysis; a root that fits in neither
-# pass fails. Without flow analysis ShellCheck can report SC2086 for a value
+# the output; a root that fits in neither pass fails. Without flow analysis
+# ShellCheck can report SC2086 for a value
 # that flow analysis knows is safe, as in --fast.
 #
 # Every source-following root is linted from a private copy in which each
@@ -501,8 +501,8 @@ fm_lint_capped_pass() {  # <path> <file-prefix> <shard-out> <drop> <args...>
 # subshell scope and reports them itself. The second owns the cross-file codes
 # and unassigned names (SC2154). Without source following the
 # only smaller pass is one without flow analysis. A root must complete at least
-# one pass; one that does not fit is skipped and named, because CI still runs
-# the whole analysis. A finding both passes see is printed twice.
+# one pass; one that does not fit is skipped and named. A finding both passes
+# see is printed twice.
 # Sets FM_LINT_LAST_RC, FM_LINT_PASS_REASON, FM_LINT_PASS_RSS, and
 # FM_LINT_PASS_FOLLOWED.
 fm_lint_capped_root() {  # <path> <file-prefix> <shard-out>
@@ -520,13 +520,13 @@ fm_lint_capped_root() {  # <path> <file-prefix> <shard-out>
     fi
   fi
   if [ "$flow_reason" = memory ]; then
-    printf 'fm-lint: %s: flow analysis skipped, it does not fit the memory cap; CI still runs it\n' \
+    printf 'fm-lint: %s: flow analysis skipped, it does not fit the memory cap\n' \
       "$path" >> "$shard_out"
   fi
   fm_lint_capped_pass "$path" "$prefix.noflow" "$shard_out" '' \
     --extended-analysis=false ${other_codes:+"$other_codes"}
   if [ "$FM_LINT_PASS_REASON" = memory ] && [ "$flow_reason" != memory ]; then
-    printf 'fm-lint: %s: cross-file checks skipped (%s), they do not fit the memory cap; CI still runs them\n' \
+    printf 'fm-lint: %s: cross-file checks skipped (%s), they do not fit the memory cap\n' \
       "$path" "$LOCAL_NOX_EXCLUDE,SC2154" >> "$shard_out"
     FM_LINT_LAST_RC=0
     FM_LINT_PASS_REASON=ok
