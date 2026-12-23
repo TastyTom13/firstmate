@@ -92,8 +92,9 @@
 # that flow analysis knows is safe, as in --fast.
 #
 # Every source-following root is linted from a private copy in which each
-# library is followed once instead of once per source command. Findings are the
-# same; the repeated copies only cost memory.
+# library is followed once instead of once per source command. This preserves
+# the root and source findings while reducing repeated library analysis; runtime
+# effects of repeated sources are outside this copy's model.
 #
 # If a source-following root in a required-bounds run exits with a memory
 # failure, it is retried once without --external-sources under the same memory
@@ -269,10 +270,9 @@ fm_lint_classify_root() {  # <rc> <root-stderr-file>
 # Copy a root and everything it sources into <dir> so that ShellCheck follows
 # each library once. ShellCheck pastes a library in again at every source
 # command, so one reached along many chains is otherwise parsed and analyzed
-# many times for one root. The first use is also the one that counts at run
-# time, since the libraries carry include guards. Later uses point at an empty
-# file. Line numbers and the root's own text stay the same apart from directive
-# targets.
+# many times for one root. The first analysis is retained and repeated library
+# references use an empty copy where the copier has already seen that library.
+# Line numbers and the root's own text stay the same apart from directive targets.
 #   - Copies live in <dir>/.src/<tree>/, one tree per source command in the root.
 #   - With scope "subshell", a use inside a subshell gets a tree of its own,
 #     because what it assigns is lost outside; other uses share what was seen.
