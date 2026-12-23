@@ -1,0 +1,20 @@
+format	fm-lint-roots-v1
+meta	shellcheck_version	0.11.0
+meta	platform	Darwin arm64
+meta	image_os	unknown
+meta	image_version	unknown
+meta	mode	full
+meta	partition	all
+meta	jobs	1
+meta	bounds_enforced	0
+meta	root_deadline_seconds	unbounded
+meta	root_kill_grace_seconds	unbounded
+meta	root_memory_limit_kib	unbounded
+meta	root_rss_limit_kib	921600
+meta	timing_mechanism	none
+begin	1	bin/fm-teardown.sh	0	full	1798009125574
+end	1	bin/fm-teardown.sh	0	full	1798009125574	1798009143340	17766	0	memory-fallback	935712	1
+meta	roots_begun	1
+meta	roots_completed	1
+meta	roots_unfinished	0
+meta	result_exit	0

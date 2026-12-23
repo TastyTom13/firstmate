@@ -1,0 +1,6 @@
+Targeted executable validation: bash tests/fm-lint.test.sh
+Relevant live scenarios:
+ok - a local ShellCheck process over the memory cap is stopped and its root fails by name
+ok - a capped root keeps its source-aware and flow findings through two smaller passes
+ok - each library is followed once per root without losing its definitions
+ok - seeded dispatcher, adapter, production-owner, and test-local diagnostics preserve parity

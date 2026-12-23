@@ -1,0 +1,6 @@
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint: stopped ShellCheck on bin/fm-teardown.sh at 935712 KiB of memory (limit 921600 KiB)
+fm-lint: bin/fm-teardown.sh was over the memory cap (921600 KiB); checking it in smaller passes
+fm-lint: stopped ShellCheck on bin/fm-teardown.sh at 934032 KiB of memory (limit 921600 KiB)
+fm-lint: bin/fm-teardown.sh: flow analysis skipped, it does not fit the memory cap
