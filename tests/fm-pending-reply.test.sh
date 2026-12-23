@@ -1187,7 +1187,7 @@ test_unmarked_captain_input_creates_no_expectation() {
 }
 
 test_fm_send_marked_secondmate_creates_pending_and_embeds_corr() {
-  local dir fb log home rc got corr rec
+  local dir fb log home rc got corr rec fromfirst_mark=$FM_FROMFIRST_MARK
   dir="$TMP_ROOT/send-pending"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_parent send-pending)
@@ -1196,7 +1196,7 @@ test_fm_send_marked_secondmate_creates_pending_and_embeds_corr() {
   expect_code 0 "$rc" "secondmate send should succeed"
   got=$(latest_record_body "$home" hibit)
   case "$got" in
-    "$FM_FROMFIRST_MARK"corr=*) : ;;
+    "$fromfirst_mark"corr=*) : ;;
     *) fail "secondmate steer record must embed marker+corr"$'\n'"$(printf '%s' "$got" | od -An -c)" ;;
   esac
   corr=$(fm_pending_reply_extract_corr "$got")
@@ -1525,11 +1525,13 @@ test_tick_leaves_settled_records_alone() {
   lib="$ROOT/bin/fm-wake-lib.sh"
   bash -c '. "$1"; fm_lock_acquire_wait "$2" && : > "$3"; exec sleep 300' _ \
     "$lib" "$state/.pending-reply-00005e7700000000.lock" "$home/held" &
+  # shellcheck disable=SC2031 # this is the parent shell's background PID.
   holder=$!
   for _ in $(seq 1 100); do [ -e "$home/held" ] && break; sleep 0.1; done
   [ -e "$home/held" ] || { kill "$holder" 2>/dev/null; fail "foreign holder never took the lock"; }
 
   fm_pending_reply_tick "$state" &
+  # shellcheck disable=SC2031 # this is the parent shell's background PID.
   tick_pid=$!
   for _ in $(seq 1 600); do
     case "$(ps -p "$tick_pid" -o stat= 2>/dev/null)" in ''|Z*) ticked=1; break ;; esac
@@ -1555,7 +1557,7 @@ test_tick_leaves_settled_records_alone() {
 }
 
 test_correlations_reuse_only_for_matching_open_task() {
-  local dir fb log home state got corr1 corr2 corr3 rec
+  local dir fb log home state got corr1 corr2 corr3 rec fromfirst_mark=$FM_FROMFIRST_MARK
   dir="$TMP_ROOT/corr-reuse"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_parent corr-reuse)
@@ -1583,7 +1585,7 @@ test_correlations_reuse_only_for_matching_open_task() {
     || fail "cross-task expectation must belong to the new target"
   printf 'done [corr=%s]: complete\n' "$corr1" > "$state/domain.status"
   fm_pending_reply_try_resolve "$state" "$corr1" || fail "first expectation should resolve"
-  run_send "$fb" "$home" "$log" domain "${FM_FROMFIRST_MARK}corr=${corr1} follow-up" \
+  run_send "$fb" "$home" "$log" domain "${fromfirst_mark}corr=${corr1} follow-up" \
     || fail "resolved-correlation follow-up failed"
   corr3=$(fm_pending_reply_extract_corr "$(latest_record_body "$home" domain)")
   [ -n "$corr3" ] && [ "$corr3" != "$corr1" ] \
