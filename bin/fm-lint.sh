@@ -330,8 +330,6 @@ FM_LINT_SOURCE_ONCE_PERL='
             $kept = ".src/empty" if $kept eq "/dev/null";
           } elsif (!$plain{$target}++) {
             copy($target, $target, $trees++, $apart ? { $root => 1 } : \%shared) if $target ne $root;
-          } else {
-            $kept = ".src/empty";
           }
           $key . $kept;
         }gex;
