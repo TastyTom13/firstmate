@@ -82,18 +82,19 @@
 # Without FM_LINT_REQUIRE_BOUNDS (a local developer lint, where hosts like
 # macOS cannot apply the address-space limit at all) there is no deadline, and
 # a watchdog samples each ShellCheck process's resident memory and stops it
-# past FM_LINT_ROOT_RSS_KIB (default 786432 = 768 MiB). A stopped root is named
-# and checked again in smaller passes: sources without flow analysis, then flow
-# analysis without sources. Flow analysis is ShellCheck's extended analysis,
-# the main memory cost, because it covers every sourced library too although
-# only the root's findings are reported. When it is over the cap even for the
-# root alone it is skipped and the output says so; CI still runs it. A root
-# whose source-aware pass is over the cap fails. As in --fast, the pass without
-# flow analysis can report SC2086 for a value that flow analysis knows is safe.
+# past FM_LINT_ROOT_RSS_KIB (default 655360 = 640 MiB, and a quarter more for a
+# pass without flow analysis). A stopped root is named and checked again in two
+# smaller passes: flow analysis without sources, then sources without flow
+# analysis. Flow analysis is ShellCheck's extended analysis, the main memory
+# cost, because it covers every sourced library too although only the root's
+# findings are reported. A pass that still does not fit is skipped and named in
+# the output, and CI still runs the whole analysis; a root that fits in neither
+# pass fails. Without flow analysis ShellCheck can report SC2086 for a value
+# that flow analysis knows is safe, as in --fast.
 #
 # Every source-following root is linted from a private copy in which each
-# library is followed once, at its first directive, instead of once per
-# directive. Findings are the same; the repeated copies only cost memory.
+# library is followed once instead of once per source command. Findings are the
+# same; the repeated copies only cost memory.
 #
 # If a source-following root in a required-bounds run exits with a memory
 # failure, it is retried once
@@ -267,56 +268,116 @@ fm_lint_classify_root() {  # <rc> <root-stderr-file>
   esac
 }
 
-# Copy a root and everything it sources into <dir>, keeping only the first
-# "shellcheck source=" directive for each library and pointing later ones at
-# /dev/null. ShellCheck pastes a library in again at every directive, so a
-# library reached along many chains is otherwise parsed and analyzed many times
-# for one root. The first visit is also the one that counts at run time, since
-# the libraries carry include guards. Line numbers and relative names stay the
-# same. Directives inside a here-document are text and are left alone. Any file
-# this does not copy (an absolute or unreadable target, a source without a
-# directive) is still found unchanged through --source-path.
+# Copy a root and everything it sources into <dir> so that ShellCheck follows
+# each library once. ShellCheck pastes a library in again at every source
+# command, so one reached along many chains is otherwise parsed and analyzed
+# many times for one root. The first use is also the one that counts at run
+# time, since the libraries carry include guards. Later uses point at an empty
+# file. Line numbers and the root's own text stay the same apart from directive
+# targets.
+#   - Copies live in <dir>/.src/<tree>/, one tree per source command in the root.
+#   - With scope "subshell", a use inside a subshell gets a tree of its own,
+#     because what it assigns is lost outside; other uses share what was seen.
+#     With scope "root" each library is followed once for the whole root.
+#   - A source command without a directive is followed too when ShellCheck would
+#     follow it: a repo-relative path behind at most one leading variable. In
+#     the root its text is kept and its library is copied once in place.
+#   - Text in here-documents is left alone. Anything not recognized here is
+#     still found, unchanged, through --source-path.
 # shellcheck disable=SC2016 # Perl, not the shell, expands these variables.
 FM_LINT_SOURCE_ONCE_PERL='
   use strict; use warnings; use File::Basename qw(dirname); use File::Path qw(make_path);
-  my ($repo, $root, $dir) = @ARGV;
-  my %seen;
-  sub visit {
-    my ($file) = @_;
-    $seen{$file} = 1;
+  my ($repo, $root, $dir, $scope) = @ARGV;
+  $scope = "subshell" unless defined $scope;
+  my (%shared, %plain);
+  my $trees = 0;
+  sub followed {
+    my ($target) = @_;
+    return $target !~ m{^/} && $target !~ m{(^|/)\.\.(/|$)} && -f "$repo/$target" && -r _;
+  }
+  sub copy {
+    my ($file, $to, $tree, $seen) = @_;
+    $seen->{$file} = 1;
     open(my $in, "<", "$repo/$file") or die "read $file: $!\n";
-    my (@out, @heredocs);
+    my (@out, @heredocs, @blocks);
+    my $directed = 0;
     while (my $line = <$in>) {
       if (@heredocs) {
         (my $text = $line) =~ s/\n\z//;
         $text =~ s/^\t+// if $heredocs[0][0];
         shift @heredocs if $text eq $heredocs[0][1];
-      } elsif ($line =~ /^\s*#\s*shellcheck\s/) {
+        push @out, $line;
+        next;
+      }
+      if ($line =~ /^(\s*)\S/) {
+        my $indent = length $1;
+        pop @blocks while @blocks && $blocks[-1][0] >= $indent;
+      }
+      my $nested = $scope eq "subshell" && grep { $_->[1] } @blocks;
+      if ($line =~ /^\s*#\s*shellcheck\s/) {
         $line =~ s{(\ssource=)([^\s"\x27]+)}{
           my ($key, $target) = ($1, $2);
-          if ($target !~ m{^/} && $target !~ m{(^|/)\.\.(/|$)} && -f "$repo/$target" && -r _) {
-            if ($seen{$target}) { $target = "/dev/null" } else { visit($target) }
-          }
-          $key . $target;
+          $directed = 1;
+          $key . (followed($target) ? place($target, $tree, $seen, $nested) : $target);
         }gex;
       } elsif ($line !~ /^\s*#/) {
+        $line =~ s{((?:^|&&|\|\||[;(\{]|\bthen\b|\belse\b|\bdo\b)\s*(?:\.|source)\s+"?(?:\$\w+/|\$\{\w+\}/|))([\w./+-]+)(?="?(?:[\s;&|)]|$))}{
+          my ($key, $target) = ($1, $2);
+          my $kept = $target;
+          my $apart = $nested || ($scope eq "subshell" && $key =~ /\(/);
+          if ($directed) { $directed = 0 }
+          elsif (!followed($target)) { }
+          elsif (defined $tree) {
+            $kept = place($target, $tree, $seen, $apart);
+            $kept = ".src/empty" if $kept eq "/dev/null";
+          } elsif (!$plain{$target}++) {
+            copy($target, $target, $trees++, $apart ? { $root => 1 } : \%shared) if $target ne $root;
+          }
+          $key . $kept;
+        }gex;
         while ($line =~ /(?<!<)<<(-?)\s*(?:\x27([^\x27]+)\x27|"([^"]+)"|\\?([A-Za-z_]\w*))/g) {
           push @heredocs, [$1, defined $2 ? $2 : defined $3 ? $3 : $4];
         }
+        push @blocks, [length $1, $line =~ /\(\s*(?:#.*)?$/ ? 1 : 0] if $line =~ /^(\s*)\S/;
       }
       push @out, $line;
     }
-    make_path(dirname("$dir/$file"));
-    open(my $copy, ">", "$dir/$file") or die "write $file: $!\n";
+    make_path(dirname("$dir/$to"));
+    open(my $copy, ">", "$dir/$to") or die "write $to: $!\n";
     print {$copy} @out;
-    close($copy) or die "write $file: $!\n";
+    close($copy) or die "write $to: $!\n";
   }
-  visit($root);
+  sub place {
+    my ($target, $tree, $seen, $nested) = @_;
+    if (!defined $tree) {
+      $tree = $trees++;
+      $seen = { $root => 1 } if $nested;
+    }
+    return "/dev/null" if $seen->{$target};
+    my $to = ".src/$tree/$target";
+    copy($target, $to, $tree, $seen);
+    return $to;
+  }
+  make_path("$dir/.src");
+  open(my $empty, ">", "$dir/.src/empty") or die "write empty: $!\n";
+  copy($root, $root, undef, \%shared);
 '
+
+# Prepare the follow-once copy of a source-following root and make it the
+# directory ShellCheck runs from. An absolute or parent-relative root is linted
+# in place, still under the memory cap.
+fm_lint_source_once() {  # <path> <dir> <scope> <shard-out>
+  FM_LINT_ROOT_DIR=$ROOT
+  case "/$1/" in //*|*/../*) return 0 ;; esac
+  rm -rf "$2"
+  if "${FM_LINT_PERL_BIN:-perl}" -e "$FM_LINT_SOURCE_ONCE_PERL" "$ROOT" "$1" "$2" "$3" 2>> "$4"; then
+    FM_LINT_ROOT_DIR=$2
+  fi
+}
 
 # Run one command and stop it once its resident memory passes the limit. macOS
 # has no enforceable address-space limit, so this samples the process instead:
-# ShellCheck can grow a little past the limit between two samples, which is why
+# ShellCheck can grow well past the limit between two samples, which is why
 # the default limit sits below the 1 GB it protects. A stopped command exits
 # 251, the status of a refused GHC heap, so it classifies as memory. A process
 # that cannot be measured is stopped as limit-unavailable (97) rather than left
@@ -378,8 +439,14 @@ FM_LINT_RSS_CAP_PERL='
 # resident-memory cap otherwise, returning its exit status in FM_LINT_LAST_RC.
 FM_LINT_ROOT_DIR=$ROOT
 fm_lint_exec_root() {  # <path> <stdout-file> <stderr-file> <rss-file> <seconds> <args...>
-  local path=$1 root_out=$2 root_err=$3 rss_file=$4 seconds=$5 invocation_rc=0
+  local path=$1 root_out=$2 root_err=$3 rss_file=$4 seconds=$5 invocation_rc=0 arg
+  local rss_limit=${FM_LINT_INTERNAL_RSS_KIB:-0}
   shift 5
+  # Memory jumps most between two samples during flow analysis, so a pass
+  # without it can safely be stopped a quarter later.
+  for arg in "$@"; do
+    [ "$arg" != --extended-analysis=false ] || rss_limit=$((rss_limit * 5 / 4))
+  done
   if [ "${FM_LINT_INTERNAL_BOUNDED:-none}" != none ]; then
     # The watchdog runs in a process group of its own (the same setpgrp hop the
     # workers use), so the owner's TERM-then-KILL group sweep cannot kill it
@@ -399,7 +466,7 @@ fm_lint_exec_root() {  # <path> <stdout-file> <stderr-file> <rss-file> <seconds>
     FM_LINT_WORKER_RUN_PID=
   else
     ( cd "$FM_LINT_ROOT_DIR" && exec "${FM_LINT_PERL_BIN:-perl}" -e "$FM_LINT_RSS_CAP_PERL" \
-        "$FM_LINT_INTERNAL_RSS_KIB" "$rss_file" \
+        "$rss_limit" "$rss_file" \
         "$FM_LINT_SHELLCHECK" "$@" -- "$path" ) > "$root_out" 2> "$root_err" &
     FM_LINT_WORKER_RUN_PID=$!
     wait "$FM_LINT_WORKER_RUN_PID" || invocation_rc=$?
@@ -427,41 +494,47 @@ fm_lint_capped_pass() {  # <path> <file-prefix> <shard-out> <drop> <args...>
 }
 
 # Check a root that went over the local memory cap in passes that each need less
-# memory. With source following, one pass follows sources without flow analysis
-# and one runs flow analysis on the root alone; together they keep the
-# cross-file findings and the root's own flow findings. The second pass leaves
-# unassigned names (SC2154) to the first, which can see where a library assigns
-# them. Without source following
-# the only smaller pass is one without flow analysis. Flow analysis that is over
-# the cap even alone is skipped and named, because the bounded CI run still does
-# it. Any other pass that fails, fails the root. A finding both passes see is
-# printed twice.
-# Sets FM_LINT_LAST_RC, FM_LINT_PASS_REASON, and FM_LINT_PASS_RSS.
+# memory. With source following there are two: flow analysis of the root alone,
+# and sources without flow analysis, each library followed once. The first owns
+# the codes the second misjudges (SC2030, SC2031, SC2086); the second owns the
+# cross-file codes and unassigned names (SC2154). Without source following the
+# only smaller pass is one without flow analysis. A root must complete at least
+# one pass; one that does not fit is skipped and named, because CI still runs
+# the whole analysis. A finding both passes see is printed twice.
+# Sets FM_LINT_LAST_RC, FM_LINT_PASS_REASON, FM_LINT_PASS_RSS, and
+# FM_LINT_PASS_FOLLOWED.
 fm_lint_capped_root() {  # <path> <file-prefix> <shard-out>
-  local path=$1 prefix=$2 shard_out=$3 rc reason flow=skipped
+  local path=$1 prefix=$2 shard_out=$3 flow_rc=251 flow_reason=memory other_codes=
   printf 'fm-lint: %s was over the memory cap (%s KiB); checking it in smaller passes\n' \
     "$path" "$FM_LINT_INTERNAL_RSS_KIB" >> "$shard_out"
-  fm_lint_capped_pass "$path" "$prefix.noflow" "$shard_out" '' --extended-analysis=false
-  rc=$FM_LINT_LAST_RC
-  reason=$FM_LINT_PASS_REASON
-  if [ "${FM_LINT_INTERNAL_FOLLOW_SOURCES:-1}" -eq 1 ] && [ "$reason" != memory ]; then
+  if [ "${FM_LINT_INTERNAL_FOLLOW_SOURCES:-1}" -eq 1 ]; then
     fm_lint_capped_pass "$path" "$prefix.nosource" "$shard_out" --external-sources \
       --exclude="$LOCAL_NOX_EXCLUDE,SC2154"
-    if [ "$FM_LINT_PASS_REASON" != memory ]; then
-      flow='checked without sources'
-      if [ "$rc" -eq 0 ]; then
-        rc=$FM_LINT_LAST_RC
-        reason=$FM_LINT_PASS_REASON
-      fi
-    fi
+    flow_rc=$FM_LINT_LAST_RC
+    flow_reason=$FM_LINT_PASS_REASON
+    [ "$flow_reason" = memory ] || other_codes=--exclude=SC2030,SC2031,SC2086
+    fm_lint_source_once "$path" "$prefix.src" root "$shard_out"
   fi
-  if [ "$flow" = skipped ]; then
+  if [ "$flow_reason" = memory ]; then
     printf 'fm-lint: %s: flow analysis skipped, it does not fit the memory cap; CI still runs it\n' \
       "$path" >> "$shard_out"
   fi
-  [ "$reason" != ok ] || reason=memory-fallback
-  FM_LINT_LAST_RC=$rc
-  FM_LINT_PASS_REASON=$reason
+  fm_lint_capped_pass "$path" "$prefix.noflow" "$shard_out" '' \
+    --extended-analysis=false ${other_codes:+"$other_codes"}
+  if [ "$FM_LINT_PASS_REASON" = memory ] && [ "$flow_reason" != memory ]; then
+    printf 'fm-lint: %s: cross-file checks skipped (%s), they do not fit the memory cap; CI still runs them\n' \
+      "$path" "$LOCAL_NOX_EXCLUDE,SC2154" >> "$shard_out"
+    FM_LINT_LAST_RC=0
+    FM_LINT_PASS_REASON=ok
+    FM_LINT_PASS_FOLLOWED=0
+  else
+    FM_LINT_PASS_FOLLOWED=${FM_LINT_INTERNAL_FOLLOW_SOURCES:-1}
+  fi
+  if [ "$flow_reason" != memory ] && [ "$FM_LINT_LAST_RC" -eq 0 ]; then
+    FM_LINT_LAST_RC=$flow_rc
+    FM_LINT_PASS_REASON=$flow_reason
+  fi
+  [ "$FM_LINT_PASS_REASON" != ok ] || FM_LINT_PASS_REASON=memory-fallback
 }
 
 # Run one selected root, retry memory failures in a smaller form, record
@@ -490,15 +563,7 @@ fm_lint_run_root() {  # <index> <path> <output-dir> <shard-index>
   fi
   FM_LINT_ROOT_DIR=$ROOT
   if [ "$final_follow_sources" -eq 1 ]; then
-    case "/$path/" in
-      //*|*/../*) ;;
-      *)
-        if "${FM_LINT_PERL_BIN:-perl}" -e "$FM_LINT_SOURCE_ONCE_PERL" "$ROOT" "$path" "$source_dir" \
-          2>> "$output_dir/shard.$shard_index.out"; then
-          FM_LINT_ROOT_DIR=$source_dir
-        fi
-        ;;
-    esac
+    fm_lint_source_once "$path" "$source_dir" subshell "$output_dir/shard.$shard_index.out"
   fi
   fm_lint_exec_root "$path" "$root_out" "$root_err" "$rss_file" \
     "$FM_LINT_INTERNAL_ROOT_SECS" "${FM_LINT_WORKER_ARGS[@]}"
@@ -518,6 +583,7 @@ fm_lint_run_root() {  # <index> <path> <output-dir> <shard-index>
     invocation_rc=$FM_LINT_LAST_RC
     reason=$FM_LINT_PASS_REASON
     rss_kib=$FM_LINT_PASS_RSS
+    final_follow_sources=$FM_LINT_PASS_FOLLOWED
   elif [ "$reason" = memory ] \
     && [ "${FM_LINT_INTERNAL_FOLLOW_SOURCES:-1}" -eq 1 ] \
     && [ "${FM_LINT_INTERNAL_BOUNDED:-none}" != none ] \
@@ -1358,10 +1424,10 @@ ROOT_GRACE=${FM_LINT_ROOT_GRACE:-5}
 # above about 3 GiB resident are reduction candidates,
 # bin/fm-pending-reply-lib.sh first (its separate dedup fix is PR 5753).
 ROOT_MEMORY_KIB=${FM_LINT_ROOT_MEMORY_KIB:-12582912}
-# 768 MiB resident per local ShellCheck process. A process was measured up to a
-# quarter past its limit before it could be stopped, so this keeps the real peak
-# near 1 GB, and every repository root's smaller source-aware pass needs less.
-ROOT_RSS_KIB=${FM_LINT_ROOT_RSS_KIB:-786432}
+# 640 MiB resident per local ShellCheck process with flow analysis, and 800 MiB
+# without. Flow analysis was measured 44 percent past its limit before it could
+# be stopped, so these keep the real peak under 1 GB.
+ROOT_RSS_KIB=${FM_LINT_ROOT_RSS_KIB:-655360}
 for bound_pair in \
   "FM_LINT_ROOT_SECONDS=$ROOT_SECONDS" \
   "FM_LINT_ROOT_GRACE=$ROOT_GRACE" \

@@ -2449,10 +2449,10 @@ test_local_memory_cap_falls_back_to_two_smaller_passes() {
     FM_TEST_HOG='^yes on ' FM_TEST_HOG_PID="$tmp/pids" FM_TEST_CALL_LOG="$tmp/calls" \
     "$LINT" --telemetry "$tmp/both.tsv" "$root" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "a root that fits in both smaller passes failed"$'\n'"$out"
-  [ "$(cat "$tmp/calls")" = "yes on $root"$'\n'"yes off $root"$'\n'"no on $root" ] \
+  [ "$(cat "$tmp/calls")" = "yes on $root"$'\n'"no on $root"$'\n'"yes off $root" ] \
     || fail "the capped root was not checked in the two smaller passes"$'\n'"$(cat "$tmp/calls")"
   assert_contains "$out" "$root was over the memory cap" "the capped root was not named"
-  assert_not_contains "$out" "flow analysis skipped" "a completed flow pass was reported as skipped"
+  assert_not_contains "$out" "skipped" "a completed pass was reported as skipped"
   awk -F '\t' '$1 == "end" && $9 == 0 && $10 == "memory-fallback" { found=1 } END { exit !found }' \
     "$tmp/both.roots.tsv" || fail "the capped root was not recorded as a fallback"
 
@@ -2462,7 +2462,14 @@ test_local_memory_cap_falls_back_to_two_smaller_passes() {
     FM_TEST_HOG=' on ' FM_TEST_HOG_PID="$tmp/pids" FM_TEST_CALL_LOG="$tmp/calls" \
     "$LINT" "$root" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "a root whose flow analysis never fits failed instead of being named"$'\n'"$out"
-  assert_contains "$out" "flow analysis skipped" "the skipped flow analysis was not disclosed"
+  assert_contains "$out" "$root: flow analysis skipped" "the skipped flow analysis was not disclosed"
+
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=65536 \
+    FM_TEST_HOG='^yes ' FM_TEST_HOG_PID="$tmp/pids" FM_TEST_CALL_LOG="$tmp/calls" \
+    "$LINT" "$root" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a root whose sources never fit failed instead of being named"$'\n'"$out"
+  assert_contains "$out" "$root: cross-file checks skipped" "the skipped cross-file checks were not disclosed"
 
   if ! pinned_ready; then
     pass "SKIP (ShellCheck $REQUIRED not resolved): capped root finding check"
@@ -2526,13 +2533,16 @@ test_each_source_is_followed_once_per_root() {
   fm_lint_stub_repo "$repo"
   # Each level sources the next one twice, so following every directive visits
   # the last library 2^6 times. The here-document holds a directive that is
-  # text, which must not count as the first visit.
+  # text, which must not count as the first visit. plain.sh is sourced without
+  # a directive, which ShellCheck follows as well. The subshell's own copy must
+  # not hide the later use at top level.
   for level in 1 2 3 4 5; do
     # shellcheck disable=SC2016 # The fixture expands these, not this test.
     printf '#!/usr/bin/env bash\n# shellcheck source=bin/l%s.sh\n. "$D/l%s.sh"\n# shellcheck source=bin/l%s.sh\n. "$D/l%s.sh"\n' \
       "$((level + 1))" "$((level + 1))" "$((level + 1))" "$((level + 1))" > "$repo/bin/l$level.sh"
   done
   printf '#!/usr/bin/env bash\ndeep_value=1\n' > "$repo/bin/l6.sh"
+  printf '#!/usr/bin/env bash\n. "$D/bin/l1.sh"\nplain_value=1\n' > "$repo/bin/plain.sh"
   cat > "$repo/bin/root.sh" <<'SH'
 #!/usr/bin/env bash
 D=$(dirname "$0")
@@ -2540,11 +2550,17 @@ cat <<'TEXT'
 # shellcheck source=bin/l1.sh
 . bin/l1.sh
 TEXT
+(
+  # shellcheck source=bin/l1.sh
+  . "$D/l1.sh"
+  echo "$deep_value"
+)
 # shellcheck source=bin/l1.sh
 . "$D/l1.sh"
 # shellcheck source=bin/l1.sh
 . "$D/l1.sh"
-echo "$deep_value" $absent_value
+. "$D/bin/plain.sh"
+echo "$deep_value$plain_value" $absent_value
 SH
   # Follow directives the way ShellCheck does and log every file it would read.
   cat > "$fakebin/shellcheck" <<'SH'
@@ -2555,10 +2571,17 @@ if [ "${1:-}" = --version ]; then
 fi
 walk() {
   local next
-  printf '%s\n' "$1" >> "$FM_TEST_CALL_LOG"
+  [ -s "$1" ] || return 0
+  printf '%s\n' "${1##*/}" >> "$FM_TEST_CALL_LOG"
   while IFS= read -r next; do
-    [ "$next" = /dev/null ] || walk "$next"
-  done < <(awk '/^cat <</ { skip=1 } !skip && sub(/^# shellcheck source=/, "") { print } /^TEXT$/ { skip=0 }' "$1")
+    walk "$next"
+  done < <(awk '
+    /^cat <</ { skip=1 }
+    /^TEXT$/ { skip=0 }
+    skip { next }
+    sub(/^ *# shellcheck source=/, "") { print; directed=1; next }
+    /^ *\. / { if (!directed && match($0, /\/[^"]*/)) print "." substr($0, RSTART, RLENGTH); directed=0 }
+  ' "$1")
 }
 walk "${!#}"
 SH
@@ -2566,8 +2589,8 @@ SH
   : > "$tmp/calls"
   out=$(PATH="$fakebin:$PATH" FM_TEST_CALL_LOG="$tmp/calls" "$repo/bin/fm-lint.sh" bin/root.sh 2>&1) \
     || fail "linting a repeated source chain failed"$'\n'"$out"
-  [ "$(LC_ALL=C sort "$tmp/calls")" = "$(printf 'bin/%s.sh\n' l1 l2 l3 l4 l5 l6 root)" ] \
-    || fail "a library was not followed exactly once"$'\n'"$(sort "$tmp/calls" | uniq -c)"
+  [ "$(LC_ALL=C sort "$tmp/calls")" = "$(printf '%s.sh\n' l1 l1 l2 l2 l3 l3 l4 l4 l5 l5 l6 l6 plain root)" ] \
+    || fail "a library was not followed once at top level and once in the subshell"$'\n'"$(sort "$tmp/calls" | uniq -c)"
   if ! pinned_ready; then
     pass "SKIP (ShellCheck $REQUIRED not resolved): follow-once finding check"
     return
@@ -2576,9 +2599,11 @@ SH
   rc=0
   out=$(PATH="$(dirname "$real"):$PATH" "$repo/bin/fm-lint.sh" bin/root.sh 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "the real finding did not fail lint (exit $rc)"$'\n'"$out"
-  assert_contains "$out" "In bin/root.sh line 11:" "the finding lost its file name or line number"
+  assert_contains "$out" "In bin/root.sh line 17:" "the finding lost its file name or line number"
   assert_contains "$out" "absent_value is referenced but not assigned" "the root's own finding was lost"
   assert_not_contains "$out" "deep_value is referenced" "the deepest library's definition was lost"
+  assert_not_contains "$out" "plain_value is referenced" "the directive-less library's definition was lost"
+  assert_not_contains "$out" "SC2031" "the subshell's copy hid the top-level definition"
   assert_not_contains "$out" "SC1091" "a kept source was not found"
   pass "each library is followed once per root without losing its definitions"
 }
