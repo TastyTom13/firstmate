@@ -3269,7 +3269,7 @@ When it is set, new mail wakes only when its From address matches an entry, igno
 New mail from any other sender is counted once in the poll cursor without a wake and stays unread, and the poll prints one `filtered N` line; the standing check adds `; N filtered` to a wake line and stays silent when all new mail was filtered.
 A message whose sender is unknown because its header could not be fetched still wakes.
 `FM_MAIL_SKIP_SUBJECT` is an optional extended regular expression for `poll`, for example `FM_MAIL_SKIP_SUBJECT='^weekly digest '`.
-It is matched without regard to case against the subject after any leading `Re:` or `Fwd:` prefixes, and a matching new message is filtered exactly like one from an unlisted sender.
+It is matched without regard to case against the subject after any leading `Re:` prefixes, and a matching new message is filtered exactly like one from an unlisted sender.
 Unset or empty, no mail is skipped by subject.
 An invalid pattern skips nothing: every poll prints a line naming the setting, and the standing check adds it to its one line.
 Mail addressed to the `+toss` route, which carries phone captures, and a message whose header could not be fetched are never skipped by subject.

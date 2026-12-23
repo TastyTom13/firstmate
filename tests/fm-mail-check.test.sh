@@ -251,8 +251,8 @@ test_wake_from_mixed_batch_wakes_and_counts_filtered() {
   pass "fm-mail-check: a mixed batch wakes for listed senders and counts the filtered ones"
 }
 
-# skip_mailbox <generation>: warm-up shaped subjects with and without reply and
-# forward prefixes, one ordinary mail, and one mail on the +toss capture route.
+# skip_mailbox <generation>: warm-up shaped subjects with and without reply,
+# one ordinary mail, and one mail on the +toss capture route.
 skip_mailbox() {
   printf '%s\n' \
     "printf \"uidvalidity\\\\t$1\\\\n\"" \
@@ -271,12 +271,13 @@ test_skip_subject_filters_matching_mail() {
   enter_mailbox "$home" "$(skip_mailbox 30005)"
   out="$home/out.txt"
   run_check "$home" "$out" "$CHECK"
-  assert_contains "$(cat "$out")" "mail: new mail: woke for 75; 3 filtered" "skipped subjects are counted as filtered"
+  assert_contains "$(cat "$out")" "mail: new mail: woke for 75; 2 filtered" "skipped subjects are counted as filtered"
   wakeq="$home/state/.wake-queue"
-  for uid in 71 72 73; do
+  for uid in 71 72; do
     assert_not_contains "$(cat "$wakeq")" "check: mail $uid " "a matching subject queues no wake for uid $uid"
     assert_exact_line "$home/state/.mail-seen" "$uid" "skipped uid $uid is counted in the cursor"
   done
+  assert_contains "$(cat "$wakeq")" "check: mail 73 " "a forward-prefixed subject is not normalized"
   assert_contains "$(cat "$wakeq")" "check: mail 74 " "a subject that does not match still wakes"
   assert_contains "$(cat "$wakeq")" "check: mail 75 " "a phone capture is never skipped by subject"
   pass "fm-mail-check: FM_MAIL_SKIP_SUBJECT filters matching subjects and nothing else"

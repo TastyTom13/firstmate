@@ -262,14 +262,13 @@ mail_wake_allowed() {
 
 mail_subject_skipped() {
   # $1 = decoded subject, $2 = pattern; 0 when the pattern matches the subject
-  # once its leading Re:/Fwd: prefixes are gone. An empty pattern matches none.
+  # once its leading Re: prefixes are gone. An empty pattern matches none.
   local subject=$1 pattern=$2
   [ -n "$pattern" ] || return 1
   while :; do
     subject="${subject#"${subject%%[![:space:]]*}"}"
     case "$subject" in
       [Rr][Ee]:*) subject="${subject#???}" ;;
-      [Ff][Ww][Dd]:*) subject="${subject#????}" ;;
       *) break ;;
     esac
   done
