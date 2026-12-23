@@ -3240,7 +3240,7 @@ Its helper files private lists and parked tasks locally, keeps People-lane conte
 
 **Polling and delivery guarantees**
 
-Its `poll` command surfaces each new message as a durable `check: mail <uid>` wake, which is also what the standing received-mail check runs each watcher cycle.
+Its `poll` command surfaces each eligible new message as a durable `check: mail <uid>` wake, which is also what the standing received-mail check runs each watcher cycle.
 Poll emission is exactly-once-recovering: a published wake always carries a durable journal record, and a poll interrupted before recording its uid is healed from that journal, so inbound mail is never silently missed.
 
 A duplicate wake is possible if the process is killed between the queue append and the journal write and the drain acknowledges that row before the next poll heals it, or under a triple write fault that leaves a queued row with no durable record; neither case drops mail.
@@ -3264,7 +3264,7 @@ FM_SMTP_HOST=   # SMTP server hostname
 
 `FM_IMAP_PORT` (default 993), `FM_SMTP_PORT` (default 465), `FM_MAIL_TIMEOUT` (default 20 seconds), `FM_MAIL_POLL_MAX_WAKES` (default 20, valid 1..200), and `FM_MAIL_BODY_MAX` (default 20000 characters, the bound on a full-body read before its truncation marker) are optional.
 `FM_MAIL_WAKE_FROM` is an optional comma-separated sender allow-list for `poll`, for example `FM_MAIL_WAKE_FROM=tomas@mindshake.io,notes@mail.mindshake.io,mindshake.io`.
-When it is unset or empty, every new message wakes.
+When it is unset or empty, every new message not excluded by `FM_MAIL_SKIP_SUBJECT` wakes.
 When it is set, new mail wakes only when its From address matches an entry, ignoring case; an entry without `@` is a domain that matches any address at that domain or a subdomain of it.
 New mail from any other sender is counted once in the poll cursor without a wake and stays unread, and the poll prints one `filtered N` line; the standing check adds `; N filtered` to a wake line and stays silent when all new mail was filtered.
 A message whose sender is unknown because its header could not be fetched still wakes.
@@ -3283,7 +3283,7 @@ A later poll retries that fetch and, on success, surfaces the real sender and su
 **Arm unattended polling**
 
 A home that wants mail polled unattended arms the standing check in the live home: `bin/fm-mail-check.sh arm`.
-Arming writes `state/mail.check.sh` and registers it with the watcher's slow-check cadence (`FM_CHECK_INTERVAL`), so the plane's `poll` runs on its own: new mail still surfaces as `check: mail <uid>` wakes from the poll, and the standing check itself also prints a line (and the watcher turns that line into a wake) unless the poll is a proven no-op.
+Arming writes `state/mail.check.sh` and registers it with the watcher's slow-check cadence (`FM_CHECK_INTERVAL`), so the plane's `poll` runs on its own: eligible new mail still surfaces as `check: mail <uid>` wakes from the poll, and the standing check itself also prints a line (and the watcher turns that line into a wake) unless the poll is a proven no-op.
 
 Same-line silence is only for a proven no-op: a successful poll with no new mail, or a repeated identical pre-wake failure that cannot have queued mail.
 A fail-closed poll that already queued a wake, and a timeout, always print so the watcher wakes to drain it.
