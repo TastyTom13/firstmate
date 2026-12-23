@@ -2555,12 +2555,12 @@ test_each_source_is_followed_once_per_root() {
   fm_lint_stub_repo "$repo"
   # Each level sources the next one twice. A real ShellCheck invocation should
   # still follow each library once, keeping this chain below the forced cap.
-  for level in 1 2 3 4 5; do
+  for level in 1 2 3 4 5 6 7 8 9; do
     # shellcheck disable=SC2016 # The fixture expands these, not this test.
     printf '#!/usr/bin/env bash\n# shellcheck source=bin/l%s.sh\n. "$D/l%s.sh"\n# shellcheck source=bin/l%s.sh\n. "$D/l%s.sh"\n' \
       "$((level + 1))" "$((level + 1))" "$((level + 1))" "$((level + 1))" > "$repo/bin/l$level.sh"
   done
-  printf '#!/usr/bin/env bash\ndeep_value=1\n' > "$repo/bin/l6.sh"
+  printf '#!/usr/bin/env bash\ndeep_value=1\n' > "$repo/bin/l10.sh"
   # shellcheck disable=SC2016 # The fixture expands these, not this test.
   printf '#!/usr/bin/env bash\n. "$D/bin/l1.sh"\nplain_value=1\n' > "$repo/bin/plain.sh"
   root="$repo/bin/root.sh"
@@ -2581,6 +2581,7 @@ TEXT
 # shellcheck source=bin/l1.sh
 . "$D/l1.sh"
 . "$D/bin/plain.sh"
+. "$D/bin/plain.sh"
 echo "$deep_value$plain_value" $absent_value
 SH
   if ! pinned_ready; then
@@ -2592,7 +2593,7 @@ SH
   out=$(PATH="$fakebin:$(dirname "$real"):$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=65536 \
     FM_TEST_GIT_BRANCH=feature "$repo/bin/fm-lint.sh" --telemetry "$tmp/lint.tsv" bin/root.sh 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "the real finding did not fail lint (exit $rc)"$'\n'"$out"
-  assert_contains "$out" "In bin/root.sh line 17:" "the finding lost its file name or line number"
+  assert_contains "$out" "In bin/root.sh line 18:" "the finding lost its file name or line number"
   assert_contains "$out" "absent_value is referenced but not assigned" "the root's own finding was lost"
   assert_not_contains "$out" "deep_value is referenced" "the deepest library's definition was lost"
   assert_not_contains "$out" "plain_value is referenced" "the directive-less library's definition was lost"
