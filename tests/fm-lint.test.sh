@@ -1951,12 +1951,11 @@ test_root_memory_limit_reports_a_named_death() {
 }
 
 test_memory_failure_retries_without_external_sources() {
-  local tmp fakebin fixture out rc log rss_kib require_bounds=0 mode
-  local -a modes=(0)
-  if fm_lint_bounds_supported; then
-    require_bounds=1
-    modes=(1 0)
+  if ! fm_lint_bounds_supported; then
+    pass "SKIP (host cannot enforce the bounded envelope): bounded memory fallback check"
+    return
   fi
+  local tmp fakebin fixture out rc log rss_kib
   tmp=$(fm_test_tmproot fm-lint-memory-fallback)
   fakebin=$(fm_fakebin "$tmp")
   fixture="$tmp/teardown.sh"
@@ -1987,34 +1986,26 @@ exit 0
 SH
   chmod +x "$fakebin/shellcheck"
 
-  for mode in "${modes[@]}"; do
-    : > "$log"
-    rc=0
-    out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_REQUIRE_BOUNDS="$mode" \
-      FM_TEST_FALLBACK_LOG="$log" "$LINT" --telemetry "$tmp/pass.$mode.tsv" "$fixture" 2>&1) || rc=$?
-    [ "$rc" -eq 0 ] || fail "a clean no-source fallback did not pass (bounded=$mode)"$'\n'"$out"
-    assert_grep $'source_directives\t1' "$tmp/pass.$mode.tsv" "telemetry lost the root's source directive"
-    assert_grep $'source_followed_directives\t0' "$tmp/pass.$mode.tsv" \
-      "telemetry counted a source directive that the passing fallback did not follow"
-    [ "$(cat "$log")" = "$(printf 'yes\tnone\nno\tSC1091,SC2034,SC2153,SC2329')" ] \
-      || fail "the memory failure did not retry without external sources and exclude only cross-file codes"$'\n'"$(cat "$log")"
-    assert_contains "$out" "hit the memory ceiling with --external-sources (reason=memory rc=251)" \
-      "the fallback was not identified in the output"
-    assert_contains "$out" "fallback passed with cross-file codes excluded (SC1091,SC2034,SC2153,SC2329)" \
-      "the narrower fallback result was not disclosed"
-    awk -F '\t' '$1 == "end" && $3 ~ /teardown\.sh$/ && $9 == 0 && $10 == "memory-fallback" { found=1 } END { exit !found }' \
-      "$tmp/pass.$mode.roots.tsv" || fail "the clean fallback was not recorded distinctly"
-    rss_kib=$(awk -F '\t' '$1 == "end" && $3 ~ /teardown\.sh$/ { print $11 }' "$tmp/pass.$mode.roots.tsv")
-    if [ "$mode" -eq 1 ]; then
-      assert_grep $'meta\tbounds_enforced\t1' "$tmp/pass.$mode.roots.tsv" \
-        "the bounded fallback did not enforce bounds"
-      case "$rss_kib" in ''|*[!0-9]*) fail "the fallback attempts lost per-root RSS reporting: $rss_kib" ;; esac
-    else
-      assert_grep $'meta\tbounds_enforced\t0' "$tmp/pass.$mode.roots.tsv" \
-        "the unbounded fallback unexpectedly enforced bounds"
-      [ "$rss_kib" = unavailable ] || fail "the unbounded fallback unexpectedly reported RSS: $rss_kib"
-    fi
-  done
+  : > "$log"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_REQUIRE_BOUNDS=1 \
+    FM_TEST_FALLBACK_LOG="$log" "$LINT" --telemetry "$tmp/pass.tsv" "$fixture" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a clean no-source fallback did not pass"$'\n'"$out"
+  assert_grep $'source_directives\t1' "$tmp/pass.tsv" "telemetry lost the root's source directive"
+  assert_grep $'source_followed_directives\t0' "$tmp/pass.tsv" \
+    "telemetry counted a source directive that the passing fallback did not follow"
+  [ "$(cat "$log")" = "$(printf 'yes\tnone\nno\tSC1091,SC2034,SC2153,SC2329')" ] \
+    || fail "the memory failure did not retry without external sources and exclude only cross-file codes"$'\n'"$(cat "$log")"
+  assert_contains "$out" "hit the memory ceiling with --external-sources (reason=memory rc=251)" \
+    "the fallback was not identified in the output"
+  assert_contains "$out" "fallback passed with cross-file codes excluded (SC1091,SC2034,SC2153,SC2329)" \
+    "the narrower fallback result was not disclosed"
+  awk -F '\t' '$1 == "end" && $3 ~ /teardown\.sh$/ && $9 == 0 && $10 == "memory-fallback" { found=1 } END { exit !found }' \
+    "$tmp/pass.roots.tsv" || fail "the clean fallback was not recorded distinctly"
+  rss_kib=$(awk -F '\t' '$1 == "end" && $3 ~ /teardown\.sh$/ { print $11 }' "$tmp/pass.roots.tsv")
+  assert_grep $'meta\tbounds_enforced\t1' "$tmp/pass.roots.tsv" \
+    "the bounded fallback did not enforce bounds"
+  case "$rss_kib" in ''|*[!0-9]*) fail "the fallback attempts lost per-root RSS reporting: $rss_kib" ;; esac
 
   if ! pinned_ready; then
     pass "SKIP (ShellCheck $REQUIRED not resolved): real fallback finding check"
@@ -2040,7 +2031,7 @@ SH
   printf '#!/usr/bin/env bash\nx=$1\nprintf "%%s\\n" $x\n' > "$fixture"
   rc=0
   out=$(PATH="$fakebin:$PATH" FM_REAL_SHELLCHECK="$real_shellcheck" \
-    FM_LINT_JOBS=1 FM_LINT_REQUIRE_BOUNDS="$require_bounds" \
+    FM_LINT_JOBS=1 FM_LINT_REQUIRE_BOUNDS=1 \
     "$LINT" --telemetry "$tmp/finding.tsv" "$fixture" 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "a real ShellCheck finding in the fallback did not fail lint (exit $rc)"$'\n'"$out"
   assert_contains "$out" "fallback reason=findings rc=1" \
@@ -2379,6 +2370,301 @@ test_roots_sidecar_records_per_root_lifecycle() {
   pass "the retained sidecar records each root's lifecycle with a mode, reason, and duration"
 }
 
+# fm_lint_stub_repo <dir>: a private repo holding only the lint owner, so a test
+# can lint repo-relative roots whose sources it controls.
+fm_lint_stub_repo() {
+  mkdir -p "$1/bin"
+  cp "$LINT" "$ROOT/bin/fm-timeout-lib.sh" "$1/bin/"
+}
+
+# fm_lint_stub_hog <fakebin-dir>: a ShellCheck stub that logs each call as
+# "<follows sources> <flow analysis> <root>" on FM_TEST_CALL_LOG. A call whose
+# line matches FM_TEST_HOG becomes one process that grows to 256 MiB, records
+# its pid on FM_TEST_HOG_PID, and never exits by itself. Any other call goes to
+# FM_REAL_SHELLCHECK when that is set, else passes.
+fm_lint_stub_hog() {
+  cat > "$1/shellcheck" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  exit 0
+fi
+follow=no
+flow=on
+for arg in "$@"; do
+  case "$arg" in
+    --external-sources) follow=yes ;;
+    --extended-analysis=false) flow=off ;;
+  esac
+done
+call="$follow $flow ${!#}"
+printf '%s\n' "$call" >> "$FM_TEST_CALL_LOG"
+if [[ "$call" =~ $FM_TEST_HOG ]]; then
+  printf '%s\n' "$$" >> "$FM_TEST_HOG_PID"
+  exec perl -e 'my $s = "x" x (256 * 1048576); sleep 15'
+fi
+[ -z "${FM_REAL_SHELLCHECK:-}" ] || exec "$FM_REAL_SHELLCHECK" "$@"
+exit 0
+SH
+  chmod +x "$1/shellcheck"
+}
+
+test_local_memory_cap_stops_shellcheck_and_names_the_root() {
+  local tmp fakebin out rc pid peak
+  tmp=$(fm_test_tmproot fm-lint-cap)
+  fakebin=$(fm_fakebin "$tmp")
+  fm_lint_stub_hog "$fakebin"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/hog.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/calm.sh"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=65536 \
+    FM_TEST_HOG='hog\.sh$' FM_TEST_HOG_PID="$tmp/pids" FM_TEST_CALL_LOG="$tmp/calls" \
+    "$LINT" --telemetry "$tmp/lint.tsv" "$tmp/hog.sh" "$tmp/calm.sh" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a root over the memory cap in every pass still passed"$'\n'"$out"
+  assert_contains "$out" "stopped ShellCheck on $tmp/hog.sh" "the capped root was not named"
+  assert_contains "$out" "limit 65536 KiB" "the cap was not stated"
+  assert_contains "$out" "reason=memory" "the capped root was not reported as a memory failure"
+  while IFS= read -r pid; do
+    ! kill -0 "$pid" 2>/dev/null || fail "ShellCheck process $pid survived the memory cap"
+  done < "$tmp/pids"
+  peak=$(awk -F '\t' '$1 == "end" && $3 ~ /hog\.sh$/ { print $11 }' "$tmp/lint.roots.tsv")
+  case "$peak" in ''|*[!0-9]*) fail "the capped root has no measured peak: $peak" ;; esac
+  [ "$peak" -gt 65536 ] || fail "the recorded peak $peak KiB is not above the cap that fired"
+  awk -F '\t' '$1 == "end" && $3 ~ /calm\.sh$/ && $10 == "ok" { found=1 } END { exit !found }' \
+    "$tmp/lint.roots.tsv" || fail "the root under the cap was not completed"
+  assert_grep $'meta\troot_rss_limit_kib\t65536' "$tmp/lint.roots.tsv" "the sidecar did not record the cap"
+  pass "a local ShellCheck process over the memory cap is stopped and its root fails by name"
+}
+
+test_local_memory_cap_falls_back_to_two_smaller_passes() {
+  local tmp fakebin out rc root hog
+  tmp=$(fm_test_tmproot fm-lint-cap-passes)
+  fakebin=$(fm_fakebin "$tmp")
+  fm_lint_stub_hog "$fakebin"
+  root="$tmp/root.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$root"
+
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=65536 \
+    FM_TEST_HOG='^yes on ' FM_TEST_HOG_PID="$tmp/pids" FM_TEST_CALL_LOG="$tmp/calls" \
+    "$LINT" --telemetry "$tmp/both.tsv" "$root" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a root that fits in both smaller passes failed"$'\n'"$out"
+  [ "$(cat "$tmp/calls")" = "yes on $root"$'\n'"no on $root"$'\n'"yes off $root" ] \
+    || fail "the capped root was not checked in the two smaller passes"$'\n'"$(cat "$tmp/calls")"
+  assert_contains "$out" "$root was over the memory cap" "the capped root was not named"
+  assert_not_contains "$out" "skipped" "a completed pass was reported as skipped"
+  assert_contains "$out" "$root: the smaller passes do not check subshell-scope findings (SC2030, SC2031) on library names" \
+    "the unchecked subshell-scope findings were not disclosed"
+  awk -F '\t' '$1 == "end" && $9 == 0 && $10 == "memory-fallback" { found=1 } END { exit !found }' \
+    "$tmp/both.roots.tsv" || fail "the capped root was not recorded as a fallback"
+
+  : > "$tmp/calls"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=65536 \
+    FM_TEST_HOG=' on ' FM_TEST_HOG_PID="$tmp/pids" FM_TEST_CALL_LOG="$tmp/calls" \
+    "$LINT" "$root" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a root whose flow analysis never fits failed instead of being named"$'\n'"$out"
+  assert_contains "$out" "$root: flow analysis skipped" "the skipped flow analysis was not disclosed"
+  assert_not_contains "$out" "do not check subshell-scope findings" \
+    "a pass that keeps subshell scope was reported as not checking it"
+
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=65536 \
+    FM_TEST_HOG='^yes ' FM_TEST_HOG_PID="$tmp/pids" FM_TEST_CALL_LOG="$tmp/calls" \
+    "$LINT" "$root" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a root whose sources never fit failed instead of being named"$'\n'"$out"
+  assert_contains "$out" "$root: cross-file checks skipped" "the skipped cross-file checks were not disclosed"
+
+  if ! pinned_ready; then
+    pass "SKIP (ShellCheck $REQUIRED not resolved): capped root finding check"
+    return
+  fi
+  # One finding only sources can settle (SC2154 on the unset name, none on the
+  # name the library sets) and one only flow analysis can see (SC2319).
+  local repo="$tmp/repo" real
+  real=$(command -v shellcheck)
+  fm_lint_stub_repo "$repo"
+  printf '#!/usr/bin/env bash\nlib_value=1\n' > "$repo/bin/lib.sh"
+  cat > "$repo/bin/root.sh" <<'SH'
+#!/usr/bin/env bash
+# shellcheck source=bin/lib.sh
+. "$(dirname "$0")/lib.sh"
+printf '%s %s\n' "$lib_value" "$absent_value"
+[ -n "$1" ]
+if [ "$?" = 0 ] || [ "$?" = 1 ]; then echo "$1"; fi
+SH
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=196608 \
+    FM_REAL_SHELLCHECK="$real" FM_TEST_HOG='^yes on ' \
+    FM_TEST_HOG_PID="$tmp/pids" FM_TEST_CALL_LOG="$tmp/calls" \
+    "$repo/bin/fm-lint.sh" bin/root.sh 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "findings from the smaller passes did not fail lint (exit $rc)"$'\n'"$out"
+  assert_contains "$out" "SC2154" "the source-aware finding was lost"
+  assert_not_contains "$out" "lib_value is referenced" "the library definition was lost"
+  assert_contains "$out" "SC2319" "the flow finding was lost"
+
+  # A library first used in a subshell and again at top level stays assigned
+  # there, whether or not the flow pass fits.
+  cat > "$repo/bin/scope.sh" <<'SH'
+#!/usr/bin/env bash
+D=$(dirname "$0")
+(
+  # shellcheck source=bin/lib.sh
+  . "$D/lib.sh"
+)
+# shellcheck source=bin/lib.sh
+. "$D/lib.sh"
+echo "$lib_value"
+SH
+  for hog in '^yes on ' ' on '; do
+    out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=196608 \
+      FM_REAL_SHELLCHECK="$real" FM_TEST_HOG="$hog" \
+      FM_TEST_HOG_PID="$tmp/pids" FM_TEST_CALL_LOG="$tmp/calls" \
+      "$repo/bin/fm-lint.sh" bin/scope.sh 2>&1) \
+      || fail "a subshell use of a library hid its later top-level use (over the cap: $hog)"$'\n'"$out"
+  done
+  pass "a capped root keeps its source-aware and flow findings through two smaller passes"
+}
+
+test_local_memory_cap_in_changed_mode_drops_only_flow_analysis() {
+  local tmp fakebin repo out rc target=bin/root.sh
+  tmp=$(fm_test_tmproot fm-lint-cap-changed)
+  repo="$tmp/repo"
+  fm_lint_stub_repo "$repo"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/$target"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/fm-lint-workflows.sh"
+  chmod +x "$repo/bin/fm-lint-workflows.sh"
+  fakebin=$(fm_fakebin "$tmp")
+  fm_lint_stub_git "$fakebin"
+  fm_lint_stub_hog "$fakebin"
+  fm_lint_write_diff_file "$tmp/diff.nul" "$target"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=65536 \
+    FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$tmp/diff.nul" \
+    FM_TEST_HOG=' on ' FM_TEST_HOG_PID="$tmp/pids" FM_TEST_CALL_LOG="$tmp/calls" \
+    "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a capped changed root failed instead of dropping flow analysis"$'\n'"$out"
+  [ "$(cat "$tmp/calls")" = "no on $target"$'\n'"no off $target" ] \
+    || fail "the capped changed root was not retried without flow analysis"$'\n'"$(cat "$tmp/calls")"
+  assert_contains "$out" "flow analysis skipped" "the skipped flow analysis was not disclosed"
+  pass "a capped root in changed mode is retried without flow analysis and named"
+}
+
+test_each_source_is_followed_once_per_root() {
+  local tmp fakebin repo out rc level real root
+  tmp=$(fm_test_tmproot fm-lint-source-once)
+  fakebin=$(fm_fakebin "$tmp")
+  fm_lint_stub_git "$fakebin"
+  repo="$tmp/repo"
+  fm_lint_stub_repo "$repo"
+  # Each level sources the next one twice. A real ShellCheck invocation should
+  # still follow each library once, keeping this chain below the forced cap.
+  for level in 1 2 3 4 5 6 7 8 9; do
+    # shellcheck disable=SC2016 # The fixture expands these, not this test.
+    printf '#!/usr/bin/env bash\n# shellcheck source=bin/l%s.sh\n. "$D/l%s.sh"\n# shellcheck source=bin/l%s.sh\n. "$D/l%s.sh"\n' \
+      "$((level + 1))" "$((level + 1))" "$((level + 1))" "$((level + 1))" > "$repo/bin/l$level.sh"
+  done
+  printf '#!/usr/bin/env bash\ndeep_value=1\n' > "$repo/bin/l10.sh"
+  # shellcheck disable=SC2016 # The fixture expands these, not this test.
+  printf '#!/usr/bin/env bash\nplain_value=1\n' > "$repo/bin/plain.sh"
+  root="$repo/bin/root.sh"
+  cat > "$root" <<'SH'
+#!/usr/bin/env bash
+D=$(dirname "$0")
+cat <<'TEXT'
+# shellcheck source=bin/l1.sh
+. bin/l1.sh
+TEXT
+(
+  # shellcheck source=bin/l1.sh
+  . "$D/l1.sh"
+  echo "$deep_value"
+)
+# shellcheck source=bin/l1.sh
+. "$D/l1.sh"
+# shellcheck source=bin/l1.sh
+. "$D/l1.sh"
+(
+  . "$D/bin/plain.sh"
+)
+. "$D/bin/plain.sh"
+. "$D/bin/plain.sh"
+echo "$deep_value$plain_value" $absent_value
+SH
+  if ! pinned_ready; then
+    pass "SKIP (ShellCheck $REQUIRED not resolved): follow-once finding check"
+    return
+  fi
+  real=$(command -v shellcheck)
+  rc=0
+  out=$(PATH="$fakebin:$(dirname "$real"):$PATH" FM_LINT_JOBS=1 FM_LINT_ROOT_RSS_KIB=65536 \
+    FM_TEST_GIT_BRANCH=feature "$repo/bin/fm-lint.sh" --telemetry "$tmp/lint.tsv" bin/root.sh 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "the real finding did not fail lint (exit $rc)"$'\n'"$out"
+  assert_contains "$out" "In bin/root.sh line 21:" "the finding lost its file name or line number"
+  assert_contains "$out" "absent_value is referenced but not assigned" "the root's own finding was lost"
+  assert_not_contains "$out" "deep_value is referenced" "the deepest library's definition was lost"
+  assert_not_contains "$out" "plain_value is referenced" "the directive-less library's definition was lost"
+  assert_not_contains "$out" "SC2031" "the subshell's copy hid the top-level definition"
+  assert_not_contains "$out" "SC1091" "a kept source was not found"
+  assert_not_contains "$out" "bin/root.sh was over the memory cap" "the once-per-root source traversal exceeded the cap"
+  awk -F '\t' -v root=bin/root.sh '$1 == "end" && $3 == root && ($10 == "findings" || $10 == "ok") { found=1 } END { exit !found }' \
+    "$tmp/lint.roots.tsv" || fail "the source-once root exceeded the forced RSS cap"
+  pass "each library is followed once per root without losing its definitions"
+}
+
+# A library the root loads again must give the findings plain ShellCheck gives:
+# the later load sets its names again.
+test_library_the_root_loads_again_is_read_again() {
+  local tmp fakebin repo real name expected out rc
+  if ! pinned_ready; then
+    pass "SKIP (ShellCheck $REQUIRED not resolved): repeated root load check"
+    return
+  fi
+  tmp=$(fm_test_tmproot fm-lint-load-again)
+  fakebin=$(fm_fakebin "$tmp")
+  fm_lint_stub_git "$fakebin"
+  real=$(command -v shellcheck)
+  repo="$tmp/repo"
+  fm_lint_stub_repo "$repo"
+  printf '#!/usr/bin/env bash\nlib_value=1\n' > "$repo/bin/number.sh"
+  printf '#!/usr/bin/env bash\nlib_value="a b"\n' > "$repo/bin/text.sh"
+  # shellcheck disable=SC2016 # The fixtures expand these, not this test.
+  {
+    printf '#!/usr/bin/env bash\nD=x\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\n%s\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\necho $lib_value\n' \
+      number number 'unset lib_value' number number > "$repo/bin/unset.sh"
+    printf '#!/usr/bin/env bash\nD=x\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\n%s\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\necho $lib_value\n' \
+      number number 'lib_value="c d"' number number > "$repo/bin/to-number.sh"
+    printf '#!/usr/bin/env bash\nD=x\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\n%s\n# shellcheck source=bin/%s.sh\n. "$D/%s.sh"\necho $lib_value\n' \
+      text text 'lib_value=1' text text > "$repo/bin/to-text.sh"
+  }
+  cat > "$repo/bin/subshell.sh" <<'SH'
+#!/usr/bin/env bash
+D=x
+# shellcheck source=bin/number.sh
+. "$D/number.sh"
+(
+  . "$D/bin/number.sh"
+  echo "$lib_value"
+)
+again() {
+  # shellcheck source=bin/number.sh
+  . "$D/number.sh"
+}
+again
+echo "$lib_value"
+SH
+  for name in unset:0 to-number:0 to-text:1 subshell:0; do
+    expected=${name#*:}
+    name=${name%:*}
+    rc=0
+    out=$(PATH="$fakebin:$(dirname "$real"):$PATH" FM_LINT_JOBS=1 FM_TEST_GIT_BRANCH=feature \
+      "$repo/bin/fm-lint.sh" "bin/$name.sh" 2>&1) || rc=$?
+    [ "$rc" -eq "$expected" ] \
+      || fail "bin/$name.sh: the second load was not read (exit $rc, expected $expected)"$'\n'"$out"
+    [ "$expected" -eq 0 ] || assert_contains "$out" "SC2086" "the real quoting finding is missing"
+  done
+  pass "a library the root loads again is read again"
+}
 test_seeded_module_boundary_parity() {
   if ! pinned_ready; then
     pass "SKIP (ShellCheck $REQUIRED not resolved): seeded source-boundary parity check"
@@ -2480,6 +2766,11 @@ test_require_bounds_refuses_when_enforcement_is_missing
 test_pinned_shellcheck_memory_limit
 test_sidecar_result_exit_reflects_final_status
 test_roots_sidecar_records_per_root_lifecycle
+test_local_memory_cap_stops_shellcheck_and_names_the_root
+test_local_memory_cap_falls_back_to_two_smaller_passes
+test_local_memory_cap_in_changed_mode_drops_only_flow_analysis
+test_each_source_is_followed_once_per_root
+test_library_the_root_loads_again_is_read_again
 test_seeded_module_boundary_parity
 test_changed_mode_lints_only_the_changed_file
 test_ci_forces_full_lint_even_with_empty_diff
