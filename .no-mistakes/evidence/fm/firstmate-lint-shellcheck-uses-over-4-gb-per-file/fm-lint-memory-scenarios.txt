@@ -1,0 +1,11 @@
+exit=0
+ok - SKIP (host cannot enforce the bounded envelope): root deadline kill check
+ok - SKIP (host cannot enforce the bounded envelope): memory-limit death check
+ok - SKIP (host cannot enforce the bounded envelope): bounded memory fallback check
+ok - SKIP (host cannot enforce the bounded envelope): fallback deadline check
+ok - SKIP (host cannot enforce the bounded envelope): pinned memory-envelope check
+ok - a local ShellCheck process over the memory cap is stopped and its root fails by name
+ok - a capped root keeps its source-aware and flow findings through two smaller passes
+ok - a capped root in changed mode is retried without flow analysis and named
+ok - each library is followed once per root without losing its definitions
+ok - a library the root loads again is read again

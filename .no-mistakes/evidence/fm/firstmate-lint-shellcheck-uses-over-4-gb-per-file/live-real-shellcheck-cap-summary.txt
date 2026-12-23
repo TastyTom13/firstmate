@@ -1,0 +1,7 @@
+exit=251
+fm-lint: end bin/fm-lint.sh reason=memory rc=251 duration_ms=79 rss_kib=2608
+fm-lint: stopped ShellCheck on bin/fm-lint.sh at 2608 KiB of memory (limit 1 KiB)
+fm-lint: bin/fm-lint.sh was over the memory cap (1 KiB); checking it in smaller passes
+fm-lint: stopped ShellCheck on bin/fm-lint.sh at 2576 KiB of memory (limit 1 KiB)
+fm-lint: bin/fm-lint.sh: flow analysis skipped, it does not fit the memory cap
+fm-lint: stopped ShellCheck on bin/fm-lint.sh at 864 KiB of memory (limit 1 KiB)
