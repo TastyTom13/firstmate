@@ -30,7 +30,7 @@ run_check() {
   shift 3
   local status=0
   env -u FM_MAIL_USER -u FM_MAIL_PASS -u FM_IMAP_HOST -u FM_SMTP_HOST \
-    -u FM_MAIL_CHECK_BUDGET -u FM_MAIL_WAKE_FROM \
+    -u FM_MAIL_CHECK_BUDGET -u FM_MAIL_WAKE_FROM -u FM_MAIL_SKIP_SUBJECT \
     FM_CHECK_TIMEOUT=30 \
     "$@" FM_HOME="$home" PATH="$FAKEBIN:$PATH" \
     "$check" check >"$out" 2>&1 || status=$?
@@ -249,6 +249,75 @@ test_wake_from_mixed_batch_wakes_and_counts_filtered() {
     assert_exact_line "$home/state/.mail-seen" "$uid" "uid $uid is counted in the cursor"
   done
   pass "fm-mail-check: a mixed batch wakes for listed senders and counts the filtered ones"
+}
+
+# skip_mailbox <generation>: warm-up shaped subjects with and without reply,
+# one ordinary mail, and one mail on the +toss capture route.
+skip_mailbox() {
+  printf '%s\n' \
+    "printf \"uidvalidity\\\\t$1\\\\n\"" \
+    'printf "71\\t2026-10-05T00:00:00Z\\ta@example.com\\tSample ping q1w2\\tok\\n"' \
+    'printf "72\\t2026-10-05T00:00:00Z\\ta@example.com\\tRe: SAMPLE PING e3r4\\tok\\n"' \
+    'printf "73\\t2026-10-05T00:00:00Z\\ta@example.com\\tFWD: re:Sample ping t5y6\\tok\\n"' \
+    'printf "74\\t2026-10-05T00:00:00Z\\ta@example.com\\tAbout the sample ping\\tok\\n"' \
+    'printf "75\\t2026-10-05T00:00:00Z\\ta@example.com\\tSample ping capture\\tok\\ttoss\\n"'
+}
+
+test_skip_subject_filters_matching_mail() {
+  local home out wakeq uid
+  home=$(make_home skip-set)
+  write_env "$home"
+  printf '%s\n' "FM_MAIL_SKIP_SUBJECT='^sample ping '" >> "$home/.env"
+  enter_mailbox "$home" "$(skip_mailbox 30005)"
+  out="$home/out.txt"
+  run_check "$home" "$out" "$CHECK"
+  assert_contains "$(cat "$out")" "mail: new mail: woke for 75; 2 filtered" "skipped subjects are counted as filtered"
+  wakeq="$home/state/.wake-queue"
+  for uid in 71 72; do
+    assert_not_contains "$(cat "$wakeq")" "check: mail $uid " "a matching subject queues no wake for uid $uid"
+    assert_exact_line "$home/state/.mail-seen" "$uid" "skipped uid $uid is counted in the cursor"
+  done
+  assert_contains "$(cat "$wakeq")" "check: mail 73 " "a forward-prefixed subject is not normalized"
+  assert_contains "$(cat "$wakeq")" "check: mail 74 " "a subject that does not match still wakes"
+  assert_contains "$(cat "$wakeq")" "check: mail 75 " "a phone capture is never skipped by subject"
+  pass "fm-mail-check: FM_MAIL_SKIP_SUBJECT filters matching subjects and nothing else"
+}
+
+test_empty_skip_subject_filters_nothing() {
+  local home out uid
+  home=$(make_home skip-empty)
+  write_env "$home"
+  printf 'FM_MAIL_SKIP_SUBJECT=\n' >> "$home/.env"
+  enter_mailbox "$home" "$(skip_mailbox 30006)"
+  out="$home/out.txt"
+  run_check "$home" "$out" "$CHECK"
+  assert_not_contains "$(cat "$out")" "filtered" "an empty pattern filters nothing"
+  for uid in 71 72 73 74 75; do
+    assert_contains "$(cat "$home/state/.wake-queue")" "check: mail $uid " "an empty pattern wakes for uid $uid"
+  done
+  pass "fm-mail-check: an empty FM_MAIL_SKIP_SUBJECT wakes as before"
+}
+
+test_invalid_skip_subject_reports_and_wakes() {
+  local home out uid
+  home=$(make_home skip-invalid)
+  write_env "$home"
+  printf '%s\n' "FM_MAIL_SKIP_SUBJECT='sample ('" >> "$home/.env"
+  enter_mailbox "$home" "$(skip_mailbox 30007)"
+  out="$home/out.txt"
+  run_check "$home" "$out" "$CHECK"
+  assert_contains "$(cat "$out")" "woke for 75; FM_MAIL_SKIP_SUBJECT is not a valid" "an invalid pattern is named on the wake line"
+  for uid in 71 72 73 74 75; do
+    assert_contains "$(cat "$home/state/.wake-queue")" "check: mail $uid " "an invalid pattern skips nothing: uid $uid"
+  done
+  : > "$home/state/.wake-queue"
+  out="$home/out2.txt"
+  run_check "$home" "$out" "$CHECK"
+  assert_contains "$(cat "$out")" "mail: FM_MAIL_SKIP_SUBJECT is not a valid" "an invalid pattern is reported with no new mail"
+  out="$home/out3.txt"
+  run_check "$home" "$out" "$CHECK"
+  [ ! -s "$out" ] || fail "the same invalid pattern must not be reported again: $(cat "$out")"
+  pass "fm-mail-check: an invalid FM_MAIL_SKIP_SUBJECT is reported and silences nothing"
 }
 
 test_failure_is_reported_once_until_it_changes() {
@@ -669,6 +738,9 @@ test_unset_wake_from_wakes_for_every_sender
 test_wake_from_filters_senders_not_on_the_list
 test_wake_from_domain_entry_matches_domain_and_subdomains
 test_wake_from_mixed_batch_wakes_and_counts_filtered
+test_skip_subject_filters_matching_mail
+test_empty_skip_subject_filters_nothing
+test_invalid_skip_subject_reports_and_wakes
 test_failure_is_reported_once_until_it_changes
 test_unconfigured_home_is_reported_once
 test_slow_poll_times_out_and_is_reported

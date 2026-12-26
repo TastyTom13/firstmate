@@ -2757,6 +2757,7 @@ os.environ.update({
 FIXTURE = open(os.environ['FM_MAIL_TEST_FIXTURE'], 'rb').read().replace(b'\n', b'\r\n')
 OTHER = b'From: a@b.c\r\nSubject: first\r\n\r\nfirst body\r\n'
 class FakeConn:
+    untagged_responses = {}
     def __init__(self, *a, **k):
         pass
     def login(self, *a):
@@ -2826,6 +2827,22 @@ test_read_full_body_by_id_renders_html_and_forward() {
   assert_grep "42 (BODY.PEEK[])" "$TMP_ROOT/full-body-byid.fetch" "full read fetches with BODY.PEEK"
   assert_no_grep "BODY\[\]\|RFC822)" "$TMP_ROOT/full-body-byid.fetch" "full read never uses a marking fetch"
   pass "fm-mail: read --id prints the full body with html converted and the forward included"
+}
+
+test_poll_list_marks_the_capture_route() {
+  local out rc=0 home="$TMP_ROOT/capture-route-home"
+  write_full_body_fixture "$TMP_ROOT/full-body.eml"
+  write_full_body_harness "$TMP_ROOT/full-body-harness.py"
+  mkdir -p "$home/state"
+  : > "$home/state/.mail-seen"
+  out=$(FM_MAIL_CURSOR="$home/state/.mail-seen" FM_MAIL_RETRY="$home/state/.mail-retry" \
+    FM_MAIL_RETRY_POS="$home/state/.mail-retry-pos" FM_MAIL_TURN="$home/state/.mail-turn" \
+    run_full_body_harness route poll_list) || rc=$?
+  expect_code 0 "$rc" "poll_list must succeed"
+  assert_contains "$out" "$(printf 'Fwd: latest feedback\tok\ttoss')" "mail to the +toss route is marked"
+  assert_contains "$out" "$(printf 'first\tok\t')" "other mail is listed"
+  assert_not_contains "$out" "$(printf 'first\tok\ttoss')" "other mail is not marked"
+  pass "fm-mail: poll_list marks mail addressed to the +toss route"
 }
 
 test_read_full_body_saves_media_only_when_asked() {
@@ -2949,6 +2966,7 @@ test_read_tolerates_none_payload
 test_read_surfaces_unfetchable_uid
 test_invalid_port_fails_cleanly
 test_read_full_body_by_id_renders_html_and_forward
+test_poll_list_marks_the_capture_route
 test_read_full_body_saves_media_only_when_asked
 test_read_list_names_uid_per_entry
 test_read_full_body_truncates_with_marker
