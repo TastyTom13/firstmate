@@ -128,6 +128,7 @@ allow_exit() {
 # gen: every exit records the Stop's outcome, busy when exit 2 blocks it into a
 # continuation and idle otherwise. Claude runs Stop hooks in parallel, so a
 # second Stop writer could land after this one and flip the verdict.
+# shellcheck disable=SC2329 # Invoked indirectly by the EXIT trap below.
 record_parent_stop_state() {  # <exit status>
   local status=$1 pointer="$FM_ROOT/.fm-busy-stop" key value writer='' state='' id='' gen='' verdict=idle event=stop
   [ "$CLAUDE_MODE" -eq 1 ] || return 0
@@ -154,6 +155,7 @@ record_parent_stop_state() {  # <exit status>
 # it can never replace or delay a supervision block. Returns 1 to refuse.
 ASK_CHECK=0
 ASK_REFUSE_LIMIT=3
+# shellcheck disable=SC2329 # Invoked indirectly by the EXIT trap below.
 ask_report() {
   local record="$STATE/.ask-guard" rows ids text count=0 seen_session='' seen_count='' seen_ids=''
   [ -s "$DATA/asks.jsonl" ] && [ -x "$SCRIPT_DIR/fm-ask.sh" ] || return 0
