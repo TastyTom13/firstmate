@@ -313,7 +313,20 @@ fi
 # 0 when <repo>'s declared machine capacity is reached. An undeclared,
 # unreadable, or unmatched declaration is not "full": an unreadable one refuses
 # every spawn, which firstmate must hear about rather than have masked here.
+# The verdict is read once per project: a read costs a config, git, and task
+# record walk, and a backlog holds far more rows than projects.
+FULL_SEEN='|'
 project_full() {  # <repo>
+  case "$FULL_SEEN" in
+    *"|$1=full|"*) return 0 ;;
+    *"|$1=free|"*) return 1 ;;
+  esac
+  if read_project_full "$1"; then FULL_SEEN="$FULL_SEEN$1=full|"; return 0; fi
+  FULL_SEEN="$FULL_SEEN$1=free|"
+  return 1
+}
+
+read_project_full() {  # <repo>
   local repo=$1 cfg dir lock
   [ -n "$repo" ] && [ "$repo" != - ] || return 1
   cfg=$(fm_project_capacity_config_dir "$HOME_DIR" "$CONFIG" 2>/dev/null) || return 1

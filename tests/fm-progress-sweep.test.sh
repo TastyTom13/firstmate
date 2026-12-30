@@ -406,6 +406,44 @@ test_sweep_undeterminable_lane_capacity_still_orphans() {
   pass "sweep: an undeterminable lane capacity still reports the ready row as an orphan"
 }
 
+# The heartbeat cuts the sweep off at its time limit, so a big home must stay
+# well inside it: 1200 dispatchable rows padded past 8000 backlog lines, one
+# project full and one free, and 12 worker records.
+test_sweep_stays_inside_its_bound_on_a_large_backlog() {
+  local home out i full_dir start elapsed panes=
+  home=$(make_home pred-large)
+  full_dir=$(make_capacity_project "$home" full)
+  make_capacity_project "$home" free >/dev/null
+  printf '%s\n' 'full 12' 'free 1' > "$home/config/project-capacity"
+  {
+    printf '## In flight\n'
+    for i in $(seq 1 12); do
+      printf -- '- [ ] live%s - Row live%s (repo: full) (kind: ship)\n' "$i" "$i"
+    done
+    printf '\n## Queued\n'
+    for i in $(seq 1 600); do
+      printf -- '- [ ] full%s - Waiting (repo: full)\n  note\n  note\n  note\n  note\n  note\n  note\n' "$i"
+      printf -- '- [ ] free%s - Ready (repo: free)\n  note\n  note\n  note\n  note\n  note\n  note\n' "$i"
+    done
+    printf '\n## Done\n'
+  } > "$home/data/backlog.md"
+  for i in $(seq 1 12); do
+    fm_write_meta "$home/state/live$i.meta" "window=%$i" backend=tmux kind=ship "project=$full_dir"
+    age_anchors "$home" "live$i"
+    panes="$panes %$i"
+  done
+  [ "$(wc -l < "$home/data/backlog.md")" -ge 8000 ] || fail "the made-up backlog is smaller than 8000 lines"
+  start=$(date +%s)
+  out=$(run_sweep "$home" FM_FAKE_LIVE_PANES="$panes") || fail "sweep failed on the large backlog"
+  elapsed=$(( $(date +%s) - start ))
+  [ "$elapsed" -lt 10 ] || fail "the sweep took ${elapsed}s on a large backlog; its bound is 10s"
+  assert_equals "progressing idle-watched" "$(row_of "$out" live12)" "every worker row is still judged"
+  assert_equals "progressing project-capacity-full" "$(row_of "$out" full600)" "a row of a full project is held"
+  assert_equals "orphan queued-ready" "$(row_of "$out" free600)" "a row of a free project is an orphan"
+  assert_equals 1212 "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "no row may be skipped"
+  pass "sweep: a large backlog is judged in full inside the bound"
+}
+
 # --- watcher heartbeat --------------------------------------------------------
 
 # The 31 October events had already been surfaced and handled: every status
@@ -567,6 +605,7 @@ fm_test_run \
   test_sweep_unquotes_numeric_and_boolean_ids \
   test_sweep_full_lane_capacity_is_a_reason \
   test_sweep_undeterminable_lane_capacity_still_orphans \
+  test_sweep_stays_inside_its_bound_on_a_large_backlog \
   test_heartbeat_wakes_on_oct31_orphan \
   test_heartbeat_requeue_skips_unacknowledged_orphan \
   test_heartbeat_absorbs_paused_held_blocked_rows \
