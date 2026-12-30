@@ -1,0 +1,10 @@
+$ bash tests/fm-brief.test.sh (owner-rules behavioral case)
+ok - fm-brief.sh: a short rules file replaces the history as required reading and is size capped
+
+$ bash tests/fm-teardown.test.sh (follow-ups behavioral cases)
+ok - teardown leaves opencode's busy plugin in the returned pool worktree as on main
+ok - teardown refuses until follow-ups are recorded or declared none
+ok - teardown keeps every follow-up note in the inbox and files no task
+ok - a retried teardown never keeps a follow-up note twice
+ok - the --none escape is recorded in the task's meta and lets teardown proceed
+ok - a follow-up recorded after --none is still kept
