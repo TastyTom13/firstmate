@@ -28,7 +28,9 @@
 # is replaced by a successful run only when all of these hold: its head commit is
 # not the branch head (`gh api .../branches`); the same workflow's newest
 # meaningful completed schedule or workflow_dispatch run on the branch head is newer and succeeded;
-# and every job that failed in the gating run succeeded in that run.
+# that run has at least one successful job and no job that is neither successful
+# nor skipped; and every job that failed in the gating run either succeeded in it
+# or, by name, does not appear in it at all (the job was renamed or removed).
 # Otherwise, including when any of this cannot be read, the failed gating run
 # stands. A successful gating run is never replaced.
 #
@@ -123,8 +125,10 @@ head_pass_url() {  # <gating run JSON> <its failed job names JSON>
     | select(.conclusion == "success" and .createdAt > $since) | "\(.databaseId) \(.url)"') && [ -n "$run" ] || return 1
   jobs=$(gh_in_clone run view "${run%% *}" --json jobs 2>"$err") || return 1
   printf '%s' "$jobs" | jq -es --argjson failed "$2" '.[0].jobs as $jobs
-    | all($failed[]; . as $name | [ $jobs[] | select(.name == $name) | .conclusion ]
-        | length > 0 and all(. == "success"))' >/dev/null 2>&1 || return 1
+    | any($jobs[]; .conclusion == "success")
+      and all($jobs[]; .conclusion == "success" or .conclusion == "skipped")
+      and all($failed[]; . as $name
+        | all($jobs[] | select(.name == $name); .conclusion == "success"))' >/dev/null 2>&1 || return 1
   printf '%s\n' "${run#* }"
 }
 
