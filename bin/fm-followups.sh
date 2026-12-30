@@ -2,12 +2,12 @@
 # Record that a live ship or scout task has no follow-ups.
 # A task's follow-ups are work its worker found but did not do. The worker
 # writes them one per line to data/<task-id>/follow-ups.md, and
-# bin/fm-teardown.sh files each line as a backlog item before cleanup and
-# refuses until that record or this explicit escape exists. Either the worker
+# bin/fm-teardown.sh keeps each line in data/follow-ups-inbox.md before cleanup
+# and refuses until that record or this explicit escape exists. Either the worker
 # or firstmate runs this command; it appends `followups=none` to the task's own
 # state/<task-id>.meta under that record's lock, so the escape lives in the task
 # record teardown reads, not in a file that could be mistaken for a list.
-# Titles written to follow-ups.md after this command still get filed: the
+# Titles written to follow-ups.md after this command are still kept: the
 # escape only stands while the record has no titles.
 # It never creates a task record: a task with no meta is refused.
 # Usage: fm-followups.sh <task-id> --none

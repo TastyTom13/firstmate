@@ -67,8 +67,9 @@
 # carries no Done when line, because bin/fm-promote.sh takes no such flag.
 # Ship and scout scaffolds also carry a "Follow-ups" section: the worker writes
 # each follow-up - work found but not done, split off rather than shrunk away -
-# as one line in data/<task-id>/follow-ups.md, or runs bin/fm-followups.sh
-# <task-id> --none, and bin/fm-teardown.sh files or refuses on that record.
+# as one line in data/<task-id>/follow-ups.md, at most 2 and only work worth
+# doing this month, or runs bin/fm-followups.sh <task-id> --none, and
+# bin/fm-teardown.sh keeps those lines in the follow-ups inbox or refuses.
 # For ship tasks, --mode is REQUIRED and shapes the definition of done. Firstmate
 # resolves it per task at intake (AGENTS.md section 7); data/projects.md holds the
 # captain's standing posture as context, and this script never reads it:
@@ -121,9 +122,13 @@
 # Every ship and scout brief also carries a "Captain's words" section after the
 # library: the worker saves the captain's words verbatim, dated, with what it
 # did with them, to data/<task-id>/captain-notes-<YYYY-MM-DD>.md (a write
-# outside the worktree the section allows), and when
-# data/owner-notes/<repo-name>.md exists the section names it, with its size at
-# scaffold time, as required reading that outranks generic guidance.
+# outside the worktree the section allows).
+# Required reading that outranks generic guidance is the project's short rules
+# file, data/owner-notes/<repo-name>.rules.md, named with its size at scaffold
+# time; the full history, data/owner-notes/<repo-name>.md, is then named only as
+# something to search. A rules file over 9,000 bytes refuses the scaffold before
+# anything is written. While a project has history and no rules file, the whole
+# history stays required reading and the scaffold warns on stderr.
 # bin/fm-owner-notes.sh owns that record and its collection at cleanup.
 # Every PR-raising ship brief on a pull-request forge also carries a "Charter
 # boxes" section: read the project's charter (docs/IDEAL_STATE.md in the
@@ -800,6 +805,26 @@ if [ "$KIND" = scout ] && [ -z "$REPO" ] && [ -n "$VISUAL_POV_REL" ]; then
   echo "error: --surface $SURFACE requires a repository: its point-of-view document lives in the project" >&2
   exit 1
 fi
+
+# The project's owner notes (header, "Captain's words"). Checked before anything
+# is written, so an oversized rules file leaves no partial task behind.
+OWNER_RULES_MAX_BYTES=9000
+OWNER_NOTES_FILE=
+OWNER_RULES_FILE=
+if [ "$KIND" != secondmate ] \
+    && OWNER_NOTES_FILE=$(FM_DATA_OVERRIDE="$DATA" "$SCRIPT_DIR/fm-owner-notes.sh" file "$REPO" 2>/dev/null); then
+  OWNER_RULES_FILE="${OWNER_NOTES_FILE%.md}.rules.md"
+  if [ -f "$OWNER_RULES_FILE" ]; then
+    OWNER_RULES_BYTES=$(wc -c < "$OWNER_RULES_FILE" | tr -d ' ') || exit 1
+    if [ "$OWNER_RULES_BYTES" -gt "$OWNER_RULES_MAX_BYTES" ]; then
+      echo "error: $OWNER_RULES_FILE is $OWNER_RULES_BYTES bytes; the limit is $OWNER_RULES_MAX_BYTES. Shorten it (history belongs in $OWNER_NOTES_FILE), then run this again." >&2
+      exit 1
+    fi
+  elif [ -f "$OWNER_NOTES_FILE" ]; then
+    echo "warning: no owner rules file at $OWNER_RULES_FILE; the brief requires the whole history $OWNER_NOTES_FILE ($(wc -c < "$OWNER_NOTES_FILE" | tr -d ' ') bytes)" >&2
+  fi
+fi
+
 mkdir -p "$DATA/$ID"
 
 ASK_USER_BLOCK=
@@ -931,8 +956,8 @@ FOLLOWUPS_NONE="FM_STATE_OVERRIDE=$(shell_quote "$STATE") $(shell_quote "$FM_ROO
 IFS= read -r -d '' FOLLOWUPS_SECTION <<EOF || true
 # Follow-ups
 Work you found but did not do - a gap, a deferred piece, something wired later - is a follow-up: split it off, never shrink the task to hide it.
-Before your \`done:\` line, write each follow-up as one short title per line in \`$DATA/$ID/follow-ups.md\`; firstmate files each line as a backlog item at cleanup.
-When there are none, run \`$FOLLOWUPS_NONE\` instead.
+Before your \`done:\` line, write at most 2 follow-ups, only work worth doing this month, as one short title per line in \`$DATA/$ID/follow-ups.md\`; cleanup keeps them in firstmate's follow-ups inbox, and firstmate picks which become tasks.
+When there is none worth doing this month, run \`$FOLLOWUPS_NONE\` instead.
 Cleanup refuses until one of the two exists; that file and that command are the only writes outside your worktree this section allows.
 EOF
 FOLLOWUPS_SECTION=${FOLLOWUPS_SECTION%$'\n'}
@@ -1059,16 +1084,25 @@ KNOWLEDGE_SECTION=${KNOWLEDGE_SECTION%$'\n'}
 
 # Captain's words. Every ship and scout brief tells the worker to save the
 # captain's words verbatim in its own task data, which bin/fm-teardown.sh
-# collects into the project's owner notes, and names those notes as required
-# reading once they exist; bin/fm-owner-notes.sh owns that record.
+# collects into the project's owner notes, and names the required reading the
+# header describes; bin/fm-owner-notes.sh owns the history record.
 OWNER_NOTES_READ=
-if OWNER_NOTES_FILE=$(FM_DATA_OVERRIDE="$DATA" "$SCRIPT_DIR/fm-owner-notes.sh" file "$REPO" 2>/dev/null) \
-    && [ -f "$OWNER_NOTES_FILE" ]; then
+OWNER_NOTES_PLACE=
+if [ -n "$OWNER_NOTES_FILE" ] && [ -f "$OWNER_NOTES_FILE" ]; then
+  OWNER_NOTES_PLACE="
+When you turn one of those notes into a charter or brief line, run \`FM_HOME=$(shell_quote "$FM_HOME") FM_DATA_OVERRIDE=$(shell_quote "$DATA") $(shell_quote "$FM_ROOT/bin/fm-owner-notes.sh") place $(basename "$OWNER_NOTES_FILE" .md) <entry-hash> <file:line>\` for that entry; the entry hashes are in the markers of \`$OWNER_NOTES_FILE\`.
+That run is the one other write outside your worktree this section allows."
+fi
+if [ -n "$OWNER_RULES_FILE" ] && [ -f "$OWNER_RULES_FILE" ]; then
+  OWNER_NOTES_READ="
+Required reading before you start, next to the knowledge library: \`$OWNER_RULES_FILE\` ($OWNER_RULES_BYTES bytes at scaffold time).
+It holds the captain's standing rules for this project; they outrank generic guidance such as the knowledge library and default styles, while this brief's task and rules still govern."
+  [ -z "$OWNER_NOTES_PLACE" ] || OWNER_NOTES_READ+="
+The full history is \`$OWNER_NOTES_FILE\`: do not read it whole; search it when your task touches something the rules do not settle.$OWNER_NOTES_PLACE"
+elif [ -n "$OWNER_NOTES_PLACE" ]; then
   OWNER_NOTES_READ="
 Required reading before you start, next to the knowledge library: \`$OWNER_NOTES_FILE\` ($(wc -l < "$OWNER_NOTES_FILE" | tr -d ' ') lines, $(wc -c < "$OWNER_NOTES_FILE" | tr -d ' ') bytes at scaffold time).
-It holds the captain's own words from earlier tasks on this project; they outrank generic guidance such as the knowledge library and default styles, while this brief's task and rules still govern.
-When you turn one of those notes into a charter or brief line, run \`FM_HOME=$(shell_quote "$FM_HOME") FM_DATA_OVERRIDE=$(shell_quote "$DATA") $(shell_quote "$FM_ROOT/bin/fm-owner-notes.sh") place $(basename "$OWNER_NOTES_FILE" .md) <entry-hash> <file:line>\` for that entry; the entry hashes are in the markers of that file.
-That run is the one other write outside your worktree this section allows."
+It holds the captain's own words from earlier tasks on this project; they outrank generic guidance such as the knowledge library and default styles, while this brief's task and rules still govern.$OWNER_NOTES_PLACE"
 fi
 IFS= read -r -d '' OWNER_NOTES_SECTION <<EOF || true
 
