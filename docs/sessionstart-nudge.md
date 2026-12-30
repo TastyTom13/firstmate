@@ -62,6 +62,7 @@ The run wrapper learns the source in one of two ways:
 - It takes `--source <name>` when the adapter knows the source natively.
 - Otherwise it reads the `source` field from a Claude/Codex-shaped JSON hook payload on stdin.
 
+In a home with an [ask record](ask-record.md), the captain's open asks print above every digest, full or re-emitted.
 A re-emit (`--reemit`) reprints a compact digest, with bulky sections as pointers to their files, for a process that already has the helm and lost only its context.
 
 | Source | Action | Why |

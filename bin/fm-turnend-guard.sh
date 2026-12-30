@@ -96,6 +96,7 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 GRACE=${FM_GUARD_GRACE:-300}
 WATCH="$SCRIPT_DIR/fm-watch.sh"
 CLAUDE_MODE=0
@@ -127,9 +128,9 @@ allow_exit() {
 # gen: every exit records the Stop's outcome, busy when exit 2 blocks it into a
 # continuation and idle otherwise. Claude runs Stop hooks in parallel, so a
 # second Stop writer could land after this one and flip the verdict.
-# shellcheck disable=SC2329 # Invoked by the EXIT trap below.
-record_parent_stop_state() {
-  local status=$? pointer="$FM_ROOT/.fm-busy-stop" key value writer='' state='' id='' gen='' verdict=idle event=stop
+# shellcheck disable=SC2329 # Invoked indirectly by the EXIT trap below.
+record_parent_stop_state() {  # <exit status>
+  local status=$1 pointer="$FM_ROOT/.fm-busy-stop" key value writer='' state='' id='' gen='' verdict=idle event=stop
   [ "$CLAUDE_MODE" -eq 1 ] || return 0
   [ -f "$pointer" ] && [ ! -L "$pointer" ] || return 0
   while IFS='=' read -r key value; do
@@ -147,7 +148,66 @@ record_parent_stop_state() {
   fi
   "$writer" apply "$state" "$id" "$verdict" --gen "$gen" --source claude-hook --event "$event" >/dev/null 2>&1 || true
 }
-trap record_parent_stop_state EXIT
+
+# --- captain asks with no job ------------------------------------------------
+# docs/turnend-guard.md "Captain asks with no job" owns this report's contract.
+# It runs only when everything else in this guard already allows the stop, so
+# it can never replace or delay a supervision block. Returns 1 to refuse.
+ASK_CHECK=0
+ASK_REFUSE_LIMIT=3
+# shellcheck disable=SC2329 # Invoked indirectly by the EXIT trap below.
+ask_report() {
+  local record="$STATE/.ask-guard" rows ids text count=0 seen_session='' seen_count='' seen_ids=''
+  [ -s "$DATA/asks.jsonl" ] && [ -x "$SCRIPT_DIR/fm-ask.sh" ] || return 0
+  if [ "$CLAUDE_MODE" -eq 1 ] && fm_session_lock_foreign_owner_live "$STATE"; then return 0; fi
+  # The record's states follow the work without anyone remembering to ask.
+  ("$SCRIPT_DIR/fm-ask.sh" refresh --if-older "${FM_ASK_REFRESH_SECS:-600}" </dev/null >/dev/null 2>&1 &)
+  if rows=$("$SCRIPT_DIR/fm-ask.sh" list --no-job 2>&1); then
+    if [ -z "$rows" ]; then
+      rm -f "$record" 2>/dev/null || true
+      return 0
+    fi
+    ids=$(printf '%s\n' "$rows" | cut -f1 | tr '\n' ' ')
+    text=$(printf '%s\n' "$rows" | awk -F '\t' '
+      NR <= 5 { shown = shown "\n  " $1 ": " $2 }
+      END { printf "%d ask%s from the captain with no job and no question-only mark:%s", NR, (NR == 1 ? "" : "s"), shown
+            if (NR > 5) printf "\n  and %d more: bin/fm-ask.sh list --open", NR - 5 }')
+  else
+    ids=unreadable
+    text="the captain's asks cannot be read, so none of them is checked: $(printf '%s\n' "$rows" | tail -1)"
+  fi
+  { read -r seen_session seen_count; read -r seen_ids; } 2>/dev/null < "$record" || true
+  case "$seen_count" in ''|*[!0-9]*) seen_count=0 ;; esac
+  if [ -e "$CONFIG/ask-guard-refuse" ] && [ "$AGY_MODE" -eq 0 ] && [ "$ids" != unreadable ]; then
+    [ "$seen_session" = "$SESSION_ID" ] && [ "$seen_ids" = "${ids% }" ] && count=$seen_count
+    if [ "$count" -lt "$ASK_REFUSE_LIMIT" ] \
+      && printf '%s %s\n%s\n' "$SESSION_ID" "$((count + 1))" "${ids% }" 2>/dev/null > "$record"; then
+      printf 'TURN REFUSED - %s\nFor each one, before ending the turn: bin/fm-ask.sh link <ask> <job>, or question-only <ask>, or stop <ask> --reason "<why>".\n' "$text" >&2
+      return 1
+    fi
+  fi
+  # The same warning again only after an hour, so it stays worth reading.
+  [ "$seen_ids" = "${ids% }" ] && [ "$(fm_path_age "$record")" -lt 3600 ] && return 0
+  printf '%s %s\n%s\n' "$SESSION_ID" "$count" "${ids% }" 2>/dev/null > "$record" || true
+  if [ "$CLAUDE_MODE" -eq 1 ]; then
+    jq -cn --arg text "ASKS WAITING - $text" '{systemMessage: $text}'
+  else
+    printf 'ASKS WAITING - %s\n' "$text" >&2
+  fi
+  return 0
+}
+
+# shellcheck disable=SC2329 # Invoked by the EXIT trap below.
+finish() {
+  local status=$?
+  trap - EXIT
+  if [ "$status" -eq 0 ] && [ "$ASK_CHECK" -eq 1 ]; then
+    ask_report || status=2
+  fi
+  record_parent_stop_state "$status"
+  exit "$status"
+}
+trap finish EXIT
 
 # shellcheck source=bin/fm-supervision-lib.sh
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
@@ -216,6 +276,7 @@ OWNER_LOCK="$STATE/.claude-autoarm.lock"
 FAILURE_NOTICE="$STATE/.claude-autoarm-failure-notified"
 FAILURE_ALARM="$STATE/.claude-autoarm-failure-alarmed"
 SESSION_ID=$(printf '%s' "$PAYLOAD" | jq -r '.session_id // "unknown"' 2>/dev/null || printf 'unknown')
+ASK_CHECK=1
 budget_reset() {
   [ "$CLAUDE_MODE" -eq 1 ] || return 0
   fm_lock_try_acquire "$BUDGET_LOCK" || return 0
@@ -649,6 +710,8 @@ if [ "$terminal_status" -eq 0 ]; then
   else
     NEED_DESC="X-mode relay polling active"
   fi
+  # This alarm is the stop's one message; a second would hide it.
+  ASK_CHECK=0
   printf '{"systemMessage":"FIRSTMATE SUPERVISION IS GENUINELY DOWN: %s, the Stop-owned auto-arm exhausted its bounded retries and one failure notice, no watcher or automatic continuation exists, and the block budget is exhausted. Keep this session attended and diagnose the automatic Stop-hook and watcher startup before relying on unattended supervision."}\n' "$NEED_DESC"
   exit 0
 fi

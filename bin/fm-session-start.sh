@@ -118,6 +118,16 @@
 # The LOCK/BOOTSTRAP/WAKE-QUEUE safety preamble keeps its order: it establishes
 # mutation authority and this turn's work queue before anything else is read.
 #
+# OPEN ASKS: when this home has an ask record (data/asks.jsonl,
+# docs/ask-record.md), the captain's open asks print above everything else,
+# before the bounded child runs: the head is the one part of an oversized
+# payload every harness delivers, and an ask that falls out of a summary is
+# lost. The list is bounded and counts what it leaves out. A re-emit gives it
+# only the room its own digest leaves under the hook output cap (9,900 bytes
+# together); when that digest alone is near the cap, the list keeps 1,500 bytes,
+# so it and the RE-EMIT CUE both stay inside the delivered head. A local read
+# only: bin/fm-ask.sh refresh, which asks GitHub, runs from the turn-end guard.
+#
 # On a Pi primary, the supervision-block step also checks whether Pi's two
 # tracked primary extensions are loaded and prints a PI_WATCH_EXTENSION
 # reminder line when one is missing.
@@ -303,6 +313,22 @@ stage() {  # <stage-name>: breadcrumb for the parent's truncation banner
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 
+# The captain's open asks print before everything else (see OPEN ASKS above).
+OPEN_ASKS_NOTE_MAX=9900
+OPEN_ASKS_MAX=6000
+OPEN_ASKS_MIN=1500
+print_open_asks() {  # <max-bytes>
+  local max=$1 out
+  [ -e "$DATA/asks.jsonl" ] || return 0
+  # One byte goes to the blank line below the list.
+  max=$((max - 1))
+  [ "$max" -le "$OPEN_ASKS_MAX" ] || max=$OPEN_ASKS_MAX
+  [ "$max" -ge "$OPEN_ASKS_MIN" ] || max=$OPEN_ASKS_MIN
+  out=$(FM_HOME="$FM_HOME" fm_run_timed 10 "$SCRIPT_DIR/fm-ask.sh" list --open --max-bytes "$max" 2>&1) \
+    || out="OPEN ASKS: could not be read ($(printf '%s\n' "$out" | tail -1 | cut -c1-200)). Read data/asks.jsonl before other work."
+  printf '%s\n\n' "$out"
+}
+
 if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
   SESSION_START_BUDGET=${FM_SESSION_START_TIMEOUT:-120}
   # A non-positive or non-numeric budget is not a budget (`timeout 0` disables
@@ -317,25 +343,41 @@ if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
     SESSION_START_STAGE_FILE=/dev/null
   fi
   if [ "$REEMIT" -eq 1 ]; then
-    if [ -n "$SESSION_SOURCE" ]; then
+    REEMIT_ARGS=(--reemit)
+    [ -z "$SESSION_SOURCE" ] || REEMIT_ARGS+=(--source "$SESSION_SOURCE")
+    # The asks stand above a digest whose size they must leave room for, so the
+    # digest is held in a file first; its own bound still limits the wait.
+    REEMIT_FILE=
+    [ ! -e "$DATA/asks.jsonl" ] \
+      || REEMIT_FILE=$(mktemp "${TMPDIR:-/tmp}/fm-session-start-reemit.XXXXXX" 2>/dev/null) || REEMIT_FILE=
+    if [ -n "$REEMIT_FILE" ]; then
       fm_run_timed "$SESSION_START_BUDGET" \
         env FM_SESSION_START_STAGE_FILE="$SESSION_START_STAGE_FILE" \
-        "$SCRIPT_DIR/fm-session-start.sh" --reemit --source "$SESSION_SOURCE"
+        "$SCRIPT_DIR/fm-session-start.sh" "${REEMIT_ARGS[@]}" > "$REEMIT_FILE"
+      SESSION_START_RC=$?
+      print_open_asks "$((OPEN_ASKS_NOTE_MAX - $(wc -c < "$REEMIT_FILE")))"
+      cat "$REEMIT_FILE"
+      rm -f "$REEMIT_FILE" 2>/dev/null || true
     else
+      print_open_asks "$OPEN_ASKS_MIN"
       fm_run_timed "$SESSION_START_BUDGET" \
         env FM_SESSION_START_STAGE_FILE="$SESSION_START_STAGE_FILE" \
-        "$SCRIPT_DIR/fm-session-start.sh" --reemit
+        "$SCRIPT_DIR/fm-session-start.sh" "${REEMIT_ARGS[@]}"
+      SESSION_START_RC=$?
     fi
   elif [ -n "$SESSION_SOURCE" ]; then
+    print_open_asks "$OPEN_ASKS_MAX"
     fm_run_timed "$SESSION_START_BUDGET" \
       env FM_SESSION_START_STAGE_FILE="$SESSION_START_STAGE_FILE" \
       "$SCRIPT_DIR/fm-session-start.sh" --source "$SESSION_SOURCE"
+    SESSION_START_RC=$?
   else
+    print_open_asks "$OPEN_ASKS_MAX"
     fm_run_timed "$SESSION_START_BUDGET" \
       env FM_SESSION_START_STAGE_FILE="$SESSION_START_STAGE_FILE" \
       "$SCRIPT_DIR/fm-session-start.sh"
+    SESSION_START_RC=$?
   fi
-  SESSION_START_RC=$?
   # ANY nonzero child exit is a truncation: the banner contract promises that
   # a stage that cannot print is named. Exit 124 is the bound firing; any
   # other status means the child died or was killed mid-stage, which truncates

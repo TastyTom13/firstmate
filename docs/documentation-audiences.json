@@ -454,6 +454,10 @@
       "audience": "maintainer-verification"
     },
     {
+      "path": "docs/ask-record.md",
+      "audience": "operator-current"
+    },
+    {
       "path": "docs/fleet-ledger.md",
       "audience": "operator-current"
     },

@@ -2541,6 +2541,62 @@ EOF
   pass "the real Codex SessionStart hook chain renders the Codex supervision protocol"
 }
 
+# --- open asks (docs/ask-record.md) --------------------------------------------
+
+seed_asks() {  # <home> <count>
+  jq -cn --argjson n "$2" 'range($n) | {id: "ask-\(.)", at: "2026-12-01T00:00:00Z", source: "chat",
+    words: ("wish number \(.) " + ("please " * 60)), question_only: false, jobs: [], state: "asked", stopped_reason: null, proof: null}' \
+    > "$1/data/asks.jsonl"
+}
+
+test_open_asks_print_first_and_the_reemit_stays_under_the_cap() {
+  local rec root home fakebin out mode i
+  rec=$(new_world open-asks)
+  IFS='|' read -r root home fakebin <<FIXTURE
+$rec
+FIXTURE
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_not_contains "$out" "OPEN ASKS" "a home with no ask record must print nothing about asks"
+
+  seed_asks "$home" 1
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$(printf '%s\n' "$out" | head -1)" "OPEN ASKS: 1 open, 1 with no job" "the open asks must be the first line"
+  assert_contains "$(printf '%s\n' "$out" | head -4)" "wish number 0 please" "the captain's own words must stand on top"
+  assert_contains "$out" "NEXT STEP" "the digest must still follow the asks"
+
+  seed_asks "$home" 80
+  for mode in small large; do
+    if [ "$mode" = large ]; then
+      # Few tasks with long names: many tasks would only make the case slow.
+      for i in $(seq 1 40); do
+        printf 'kind=ship\n' > "$home/state/task-$i-$(printf 'x%.0s' $(seq 1 200)).meta"
+      done
+    fi
+    out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+      env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT "$SESSION_START" --reemit --source compact)
+    assert_contains "$(printf '%s\n' "$out" | head -1)" "OPEN ASKS: 80 open" "$mode: the open asks must be the first line after a summary"
+    assert_contains "$out" "more open asks are not shown" "$mode: the asks left out must be counted"
+    if [ "$mode" = small ]; then
+      [ "$(printf '%s\n' "$out" | wc -c)" -lt 10000 ] || fail "the note after a summary passed the 10,000 byte cap"
+    else
+      [ "$(printf '%s\n' "$out" | wc -c)" -gt 10000 ] || fail "the large fixture does not pass the cap, so it proves nothing"
+      assert_contains "$(printf '%s\n' "$out" | head -c 2000)" "RE-EMIT CUE" "when the note is too long, the delivered head must hold the asks and the cue"
+    fi
+  done
+  assert_contains "$out" "NEXT STEP" "the held digest must be printed whole"
+
+  printf 'broken' > "$home/data/asks.jsonl"
+  chmod 000 "$home/data/asks.jsonl"
+  if [ ! -r "$home/data/asks.jsonl" ]; then
+    out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+    assert_contains "$(printf '%s\n' "$out" | head -1)" "OPEN ASKS: could not be read" "an unreadable record must be said first"
+  fi
+  chmod 600 "$home/data/asks.jsonl"
+  pass "the captain's open asks print first, and the note after a summary stays under the hook output cap"
+}
+
 # --- context re-emit (--reemit) ----------------------------------------------
 
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections() {
@@ -3363,5 +3419,6 @@ test_read_only_pi_compact_refreshes_against_its_own_session_identity
 test_codex_unreachable_reset_sources_do_not_claim_instruction_refresh
 test_agents_baseline_requires_sha256_and_successful_completion
 test_reemit_keeps_repair_ownership_with_the_lock_holder
+test_open_asks_print_first_and_the_reemit_stays_under_the_cap
 
 echo "# fm-session-start.test.sh: all assertions passed"

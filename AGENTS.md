@@ -168,6 +168,9 @@ The delivery lifecycle is an always-loaded operational contract; referenced scri
 
 ### Intake and authority
 
+Every captain ask is a record in `data/asks.jsonl`: before the turn ends, `bin/fm-ask.sh link` it to its job, mark it `question-only`, or `stop` it with the reason, and `add` it first when no hook saved it.
+Only `bin/fm-ask.sh refresh` moves an ask to merged or live; tell the captain the recorded state, and never say done before it is live ([`docs/ask-record.md`](docs/ask-record.md)).
+
 Resolve the project independently for every request.
 An explicit project wins, a clear follow-up inherits its referent, and otherwise match the request against the registry, work under way, and project code or README.
 Proceed on one confident match while naming the project in plain language; ask one concise question when multiple or no projects plausibly match.

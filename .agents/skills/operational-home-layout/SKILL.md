@@ -76,6 +76,7 @@ config/shell-history-ignorespace  optional presence flag making spawn prefix typ
 config/park-on-review config/auto-land  optional presence flags: the first opts this home into default-off parking of idle ship lanes whose PR only awaits human review, the second opts this home into merge-time cleanup of unparked ship lanes; LOCAL, gitignored, and not inherited; see docs/configuration.md "Park on review"
 config/reclaim-pool-slots  optional presence flag opting this home in to destroying a finished task's returned Treehouse pool slot at teardown (default: slot is kept); LOCAL, gitignored, and not inherited; see docs/configuration.md "Pool slot reclaim"
 config/hold-pr-settle  optional presence flag opting this home into default-off settlement of captain holds that declare a PR policy; LOCAL, gitignored, and not inherited; see docs/configuration.md "PR hold settlement"
+config/ask-guard-refuse  optional presence flag making the turn-end guard refuse, not only warn, while a captain ask has no job; LOCAL, gitignored, and not inherited; see docs/ask-record.md
 config/hold-answer-words  optional presence flag opting this home into default-off refusal of a captain-hold answer that is only an option letter, plus a Selected answer: line in resolution records; LOCAL, gitignored, and not inherited; see docs/configuration.md "Answer words"
 config/contribution-review-bots  optional exact GitHub-login allowlist for review-bot signals on owned pull requests; LOCAL, gitignored, and not inherited; see docs/configuration.md "Contribution review bots"
 config/contribution-issue-replies  optional presence flag opting this home into default-off wakes for other accounts' replies on GitHub issues the signed-in account opened; LOCAL, gitignored, and not inherited; see docs/configuration.md "Issue replies"
@@ -110,6 +111,7 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   captain.md         this home's domain-local captain preferences and working style; LOCAL, gitignored, canonical even if harness memory mirrors it, and updated with inspect-then-update
   captain-shared.md  main-authoritative shared captain preferences propagated read-only to secondmate homes; LOCAL, gitignored, owned by secondmate-provisioning
   learnings.md       fleet-local operational facts and gotchas; LOCAL, gitignored; dated, evidence-backed, curated, and updated with inspect-then-update - rewrite and prune rather than append forever, the same contract as captain.md; created lazily, absent until this home has a learning to store
+  asks.jsonl         the captain's asks, one record each, appended only through bin/fm-ask.sh and the cockpit; docs/ask-record.md owns the format
   projects.md        thin fleet navigation registry recording each project's standing delivery posture and optional ship-branch prefix; firstmate-private, parsed by fm-project-mode.sh (section 6)
   secondmates.md      local and remote secondmate routing table; firstmate-private, maintained by the secondmate seed helpers (section 6)
   <id>/brief.md      per-task crewmate brief, or per-secondmate charter brief when kind=secondmate
