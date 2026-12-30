@@ -952,7 +952,7 @@ test_teardown_refuses_until_follow_ups_are_recorded() {
 }
 
 test_teardown_files_follow_ups_before_cleanup() {
-  local case_dir out rows
+  local case_dir out inbox today
   case_dir=$(make_case followups-file)
   write_meta "$case_dir" no-mistakes ship
   printf '%s\n' 'pr=https://github.com/example/repo/pull/7' >> "$case_dir/state/task-x1.meta"
@@ -960,23 +960,23 @@ test_teardown_files_follow_ups_before_cleanup() {
   mkdir -p "$case_dir/data/task-x1"
   printf '%s\n' '- Wire the renderer to the new record' '' '* Add the event log hook' 'Measure filing noise' \
     > "$case_dir/data/task-x1/follow-ups.md"
+  inbox="$case_dir/data/follow-ups-inbox.md"
+  printf '%s\n' '# Kept by hand' '- 2026-01-01 older-task (project): Older note' > "$inbox"
 
+  today=$(date +%Y-%m-%d)
   out=$(run_teardown "$case_dir" 2>&1) || fail "teardown failed with a follow-ups record: $out"
   [ "$(backlog_row_state "$case_dir")" = "done" ] \
-    || fail "teardown did not close the task after filing follow-ups: $(backlog_row_state "$case_dir")"
-  rows=$(grep -c '(kind: follow-up)' "$case_dir/data/backlog.md")
-  [ "$rows" = 3 ] || fail "teardown filed $rows follow-up items, expected 3: $(cat "$case_dir/data/backlog.md")"
-  assert_grep ' - Wire the renderer to the new record (repo: project) (kind: follow-up)' \
-    "$case_dir/data/backlog.md" "follow-up item lost its title, repo, or kind"
-  assert_grep ' - Add the event log hook (repo: project) (kind: follow-up)' \
-    "$case_dir/data/backlog.md" "a bulleted follow-up kept its bullet or was dropped"
-  assert_grep ' - Measure filing noise (repo: project) (kind: follow-up)' \
-    "$case_dir/data/backlog.md" "a plain follow-up line was dropped"
-  [ "$(grep -c '^  Origin: task-x1$' "$case_dir/data/backlog.md")" = 3 ] \
-    || fail "follow-up items do not all name their origin task: $(cat "$case_dir/data/backlog.md")"
-  assert_contains "$out" "filed 3 follow-ups from task-x1" "teardown did not report the filed follow-ups"
+    || fail "teardown did not close the task after keeping follow-ups: $(backlog_row_state "$case_dir")"
+  assert_no_grep '(kind: follow-up)' "$case_dir/data/backlog.md" "teardown filed a follow-up note as a task"
+  assert_exact_line "$inbox" '- 2026-01-01 older-task (project): Older note' "teardown rewrote an older inbox line"
+  assert_exact_line "$inbox" "- $today task-x1 (project): Wire the renderer to the new record" \
+    "inbox line lost its date, task id, repo, or title"
+  assert_exact_line "$inbox" "- $today task-x1 (project): Add the event log hook" "a bulleted note kept its bullet or was dropped"
+  assert_exact_line "$inbox" "- $today task-x1 (project): Measure filing noise" "a plain note line was dropped"
+  [ "$(grep -c ' task-x1 ' "$inbox")" = 3 ] || fail "expected 3 inbox lines: $(cat "$inbox")"
+  assert_contains "$out" "kept 3 follow-up notes from task-x1 in $inbox" "teardown did not report where the notes went"
   assert_present "$case_dir/data/task-x1/follow-ups.md" "teardown removed the worker's follow-ups record"
-  pass "teardown files every recorded follow-up as a backlog item before cleanup"
+  pass "teardown keeps every follow-up note in the inbox and files no task"
 }
 
 test_teardown_collects_captain_notes_into_owner_notes() {
@@ -1027,36 +1027,30 @@ test_teardown_refreshes_the_owner_notes_index_and_survives_its_failure() {
 }
 
 test_teardown_retry_never_files_a_follow_up_twice() {
-  local case_dir out rc real_axi
+  local case_dir out rc inbox
   case_dir=$(make_case followups-retry)
   write_meta "$case_dir" no-mistakes ship
   printf '%s\n' 'pr=https://github.com/example/repo/pull/7' >> "$case_dir/state/task-x1.meta"
   seed_backlog_rows "$case_dir"
   mkdir -p "$case_dir/data/task-x1"
   printf '%s\n' 'First follow-up' 'Second follow-up' > "$case_dir/data/task-x1/follow-ups.md"
-  # The backend refuses the second title once, then recovers.
-  real_axi=$(command -v tasks-axi)
-  cat > "$case_dir/fakebin/tasks-axi" <<SH
-#!/usr/bin/env bash
-if [ "\${1:-}" = add ] && [ "\${2:-}" = 'Second follow-up' ] && [ ! -e '$case_dir/axi-failed-once' ]; then
-  : > '$case_dir/axi-failed-once'
-  echo "error: backend unavailable" >&2
-  exit 1
-fi
-exec '$real_axi' "\$@"
-SH
-  chmod +x "$case_dir/fakebin/tasks-axi"
+  # A directory where the inbox belongs makes the write fail.
+  inbox="$case_dir/data/follow-ups-inbox.md"
+  mkdir "$inbox"
 
   rc=0; out=$(run_teardown "$case_dir" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "teardown succeeded although a follow-up could not be filed: $out"
-  assert_contains "$out" "could not file follow-up 2 of 2" "partial filing refusal did not name the unfiled follow-up"
-  assert_present "$case_dir/state/task-x1.meta" "partial filing refusal removed the task record"
-  out=$(run_teardown "$case_dir" 2>&1) || fail "retried teardown failed after the backend recovered: $out"
-  [ "$(grep -c ' - First follow-up (repo: project) (kind: follow-up)' "$case_dir/data/backlog.md")" = 1 ] \
-    || fail "a retried teardown filed the first follow-up again: $(cat "$case_dir/data/backlog.md")"
-  [ "$(grep -c ' - Second follow-up (repo: project) (kind: follow-up)' "$case_dir/data/backlog.md")" = 1 ] \
-    || fail "a retried teardown did not file the second follow-up exactly once: $(cat "$case_dir/data/backlog.md")"
-  pass "a teardown retried after a partial filing failure never files a follow-up twice"
+  [ "$rc" -ne 0 ] || fail "teardown succeeded although the notes could not be kept: $out"
+  assert_contains "$out" "REFUSED: could not keep the follow-up notes" "the refusal did not explain itself"
+  assert_present "$case_dir/state/task-x1.meta" "the refusal removed the task record"
+  [ "$(backlog_row_state "$case_dir")" = in_flight ] || fail "the refusal still closed the task"
+
+  # An earlier attempt may have written a line before it was cut off.
+  rmdir "$inbox"
+  printf '%s\n' '- 2026-01-01 task-x1 (project): First follow-up' > "$inbox"
+  out=$(run_teardown "$case_dir" 2>&1) || fail "retried teardown failed: $out"
+  [ "$(grep -c ': First follow-up$' "$inbox")" = 1 ] || fail "a retry kept the first note twice: $(cat "$inbox")"
+  [ "$(grep -c ': Second follow-up$' "$inbox")" = 1 ] || fail "a retry lost the second note: $(cat "$inbox")"
+  pass "a retried teardown never keeps a follow-up note twice"
 }
 
 test_teardown_none_escape_recorded_in_meta() {
@@ -1073,6 +1067,7 @@ test_teardown_none_escape_recorded_in_meta() {
   [ "$(backlog_row_state "$case_dir")" = "done" ] \
     || fail "teardown did not close the task after --none: $(backlog_row_state "$case_dir")"
   assert_no_grep '(kind: follow-up)' "$case_dir/data/backlog.md" "--none still filed follow-up items"
+  assert_absent "$case_dir/data/follow-ups-inbox.md" "--none still wrote an inbox line"
 
   # The escape names a live task record; it never creates one.
   out=$(FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-followups.sh" no-such-task --none 2>&1) \
@@ -1094,10 +1089,10 @@ test_teardown_files_follow_ups_recorded_after_none() {
 
   rc=0; out=$(run_teardown "$case_dir" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "teardown failed with a record written after --none: $out"
-  assert_grep ' - Gap found after the escape (repo: project) (kind: follow-up)' \
-    "$case_dir/data/backlog.md" "a follow-up recorded after --none was dropped"
-  assert_contains "$out" "filed 1 follow-ups from task-x1" "teardown did not report filing the late follow-up"
-  pass "a follow-up recorded after --none is still filed"
+  assert_grep ' task-x1 (project): Gap found after the escape' \
+    "$case_dir/data/follow-ups-inbox.md" "a follow-up recorded after --none was dropped"
+  assert_contains "$out" "kept 1 follow-up notes from task-x1" "teardown did not report keeping the late follow-up"
+  pass "a follow-up recorded after --none is still kept"
 }
 
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note() {

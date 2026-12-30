@@ -113,6 +113,8 @@ Each effective `FM_HOME` contains private operational directories.
 - Captain preferences and optional shared captain preferences.
 - Learnings, backlog, briefs, scout reports, optional task status archives, and the optional per-task no-mistakes pipeline-spend ledger.
 - The captain's verbatim words per project under `data/owner-notes/<project>.md`, collected from each task's owner-words files such as `data/<id>/captain-notes-*.md` at cleanup and swept once from older board answers and dated `data/captain.md` entries by `backfill`, with entries naming no project in `data/owner-notes/general.md`.
+- The optional short rules file per project, `data/owner-notes/<project>.rules.md`, which ship and scout briefs require instead of the history (`bin/fm-brief.sh` owns the size limit and fallback).
+- `data/follow-ups-inbox.md`, where cleanup keeps each task's leftover notes; a note is not a task until firstmate files it (`bin/fm-teardown.sh` owns the line format).
 - `data/owner-notes/index.md`, refreshed at every cleanup, lists each owner note with where it was placed in a charter or brief, recorded by `place`, or that it is not yet placed (`bin/fm-owner-notes.sh` owns the file names, markers, and commands).
 - Explicitly installed content-addressed extension packages under `data/extensions/packages/`.
 

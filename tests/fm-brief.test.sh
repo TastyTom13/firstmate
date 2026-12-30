@@ -570,6 +570,8 @@ test_follow_ups_section_renders_for_ship_and_scout() {
     brief="$home/data/$id/brief.md"
     grep -qx "# Follow-ups" "$brief" || fail "$kind: brief has no Follow-ups section"
     assert_grep "$home/data/$id/follow-ups.md" "$brief" "$kind: brief does not name the follow-ups record"
+    assert_grep "at most 2 follow-ups" "$brief" "$kind: brief does not cap the follow-up notes"
+    assert_grep "worth doing this month" "$brief" "$kind: brief does not limit notes to work worth doing this month"
     assert_grep "bin/fm-followups.sh' $id --none" "$brief" "$kind: brief does not name the --none escape"
     assert_grep "split it off, never shrink" "$brief" "$kind: brief does not carry the split-never-shrink rule"
   done
@@ -618,6 +620,50 @@ test_captain_words_section_renders_for_ship_and_scout() {
     || fail "other project: scaffold failed"
   assert_no_grep "owner-notes" "$home/data/captain-words-other/brief.md" "a brief named another project's owner notes"
   pass "fm-brief.sh: ship and scout briefs save the captain's words and name the project's owner notes"
+}
+
+# Required reading is a short rules file, never a history that only grows.
+test_owner_rules_file_replaces_history_as_required_reading() {
+  local home notes rules brief kind id out rc
+  local -a flags
+  home="$TMP_ROOT/owner-rules-home"
+  mkdir -p "$home/data/owner-notes"
+  notes="$home/data/owner-notes/some-proj.md"
+  rules="$home/data/owner-notes/some-proj.rules.md"
+  printf '%s\n' '# Owner notes: some-proj' 'Words.' > "$notes"
+
+  for kind in ship scout; do
+    flags=(--mode direct-PR --done-when 'check')
+    [ "$kind" = ship ] || flags=(--scout --done-when 'question')
+
+    rm -f "$rules"
+    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "no-rules-$kind" some-proj "${flags[@]}" 2>&1) \
+      || fail "$kind: scaffold without a rules file failed: $out"
+    assert_contains "$out" "warning: no owner rules file at $rules" "$kind: the fallback was silent"
+    assert_grep "Required reading before you start, next to the knowledge library: \`$notes\`" \
+      "$home/data/no-rules-$kind/brief.md" "$kind: fallback lost today's required reading"
+
+    head -c 9000 /dev/zero | tr '\0' 'a' > "$rules"
+    id="rules-$kind"
+    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj "${flags[@]}" 2>&1) \
+      || fail "$kind: a 9000-byte rules file was refused: $out"
+    assert_not_contains "$out" "no owner rules file" "$kind: warned although the rules file exists"
+    brief="$home/data/$id/brief.md"
+    assert_grep "Required reading before you start, next to the knowledge library: \`$rules\` (9000 bytes at scaffold time)." \
+      "$brief" "$kind: brief does not name the rules file as required reading"
+    assert_no_grep "Required reading before you start, next to the knowledge library: \`$notes\`" \
+      "$brief" "$kind: brief still requires the whole history file"
+    assert_grep "full history is \`$notes\`" "$brief" "$kind: brief does not name the searchable history"
+    assert_grep "do not read it whole" "$brief" "$kind: brief does not say to search the history"
+
+    printf 'a' >> "$rules"
+    rc=0
+    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "big-$kind" some-proj "${flags[@]}" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "$kind: a 9001-byte rules file was accepted"
+    assert_contains "$out" "$rules is 9001 bytes" "$kind: the refusal did not print the size"
+    assert_absent "$home/data/big-$kind" "$kind: the refusal left a partial task behind"
+  done
+  pass "fm-brief.sh: a short rules file replaces the history as required reading and is size capped"
 }
 
 # yolo is firstmate's merge authority and never reaches the worker, and a scout
@@ -3027,6 +3073,7 @@ test_done_when_is_required_on_ship_and_scout
 test_done_when_renders_in_task_and_definition_of_done
 test_follow_ups_section_renders_for_ship_and_scout
 test_captain_words_section_renders_for_ship_and_scout
+test_owner_rules_file_replaces_history_as_required_reading
 test_delivery_flags_are_refused_where_they_do_not_apply
 test_ship_base_branch_line_renders_only_when_given
 test_faster_paths_use_configured_authority_without_stacked_review

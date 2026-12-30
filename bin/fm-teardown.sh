@@ -95,19 +95,21 @@
 # but did not do as one title per line in data/<task-id>/follow-ups.md, or
 # records that there is none with bin/fm-followups.sh <task-id> --none, which
 # writes followups=none into the task's meta. Once every landed-work and report
-# refusal has passed, and before the backlog close is recorded, teardown files
-# each recorded title through bin/fm-tasks-axi.sh add as a queued kind=follow-up
-# item carrying the project's repo name and an "Origin: <task-id>" body, then
-# proceeds; with neither a non-empty record nor the escape it REFUSES and changes
-# nothing. A blank line and a leading "- ", "* ", or "[ ] " list marker are
-# ignored, and a record with no titles is not a declaration of none. Recorded
-# titles win over the escape: a record written after --none still gets filed. Each filed
-# title advances followups_filed= in the meta, and followups=filed ends the
-# filing, so a teardown retried after a partial failure never files a title
-# twice. The record itself survives in data/<task-id>/. Where no automatic
-# backlog transition applies (a manual backend, or a markdown home with no
-# backlog file), the titles are printed for the operator and nothing refuses.
-# --force skips this step with the other work checks.
+# refusal has passed, and before the backlog close is recorded, teardown appends
+# each recorded title to data/follow-ups-inbox.md as
+#   - <YYYY-MM-DD> <task-id> (<repo>): <title>
+# and files no backlog item: a note becomes a task only when firstmate picks it,
+# and firstmate removes a line from the inbox when it files or drops it. With
+# neither a non-empty record nor the escape it REFUSES and changes nothing, and
+# it refuses the same way when the inbox cannot be written. A blank line and a
+# leading "- ", "* ", or "[ ] " list marker are ignored, and a record with no
+# titles is not a declaration of none. Recorded titles win over the escape: a
+# record written after --none is still kept. followups=filed in the meta ends the
+# step, and a line the inbox already holds for this task is not written again.
+# The record itself survives in data/<task-id>/. Where no automatic backlog
+# transition applies (a manual backend, or a markdown home with no backlog
+# file), recorded titles still go to the inbox and a missing record does not
+# refuse. --force skips this step with the other work checks.
 # Captain's words before cleanup: right after the follow-ups, a ship or scout
 # teardown appends every owner-words file in data/<task-id>/ to the project's
 # data/owner-notes/<project>.md through bin/fm-owner-notes.sh collect, which owns
@@ -2028,49 +2030,46 @@ follow_up_titles() {  # <record>
     -e 's/^[-*][[:space:]]\{1,\}//' -e 's/^\[[ xX]\][[:space:]]\{1,\}//' "$1" | grep -v '^$' || true
 }
 
-# File the worker's follow-ups as backlog items before the task record goes,
-# or refuse until it has recorded them or declared none (script header). Each
-# filed title advances followups_filed= in the record already locked here, so a
-# teardown retried after a partial failure never files the same title twice;
-# followups=filed then marks the whole record done. Where no automatic backlog
-# applies, the titles are printed for the operator instead and nothing refuses.
+# Keep the worker's follow-ups in the follow-ups inbox before the task record
+# goes, or refuse until it has recorded them or declared none (script header).
+# followups=filed marks the record done, and a line the inbox already holds for
+# this task is not written again, so a retried teardown never keeps a note twice.
+# Where no automatic backlog applies, a missing record does not refuse.
 teardown_file_follow_ups() {
-  local record="$DATA/$ID/follow-ups.md" state titles total filed=0 n=0 title repo
+  local record="$DATA/$ID/follow-ups.md" inbox="$DATA/follow-ups-inbox.md"
+  local state titles total repo today title entry new=
   state=$(fm_meta_get "$META" followups)
   [ "$state" != filed ] || return 0
   titles=
   [ ! -f "$record" ] || titles=$(follow_up_titles "$record")
-  if [ "$TEARDOWN_BACKLOG_APPLIES" != 1 ]; then
-    [ -z "$titles" ] || printf 'Manual follow-up: file these follow-ups from %s by hand:\n%s\n' "$ID" "$titles"
-    return 0
-  fi
   if [ -z "$titles" ]; then
+    [ "$TEARDOWN_BACKLOG_APPLIES" = 1 ] || return 0
     [ "$state" != none ] || return 0
     echo "REFUSED: task $ID has not recorded its follow-ups." >&2
     echo "Have the worker write each one as a line in $record, or record that there are none with: $SCRIPT_DIR/fm-followups.sh $ID --none" >&2
     return 1
   fi
   total=$(printf '%s\n' "$titles" | wc -l | tr -d ' ')
-  filed=$(fm_meta_get "$META" followups_filed)
-  case "$filed" in ''|*[!0-9]*) filed=0 ;; esac
   repo=$(basename "${PROJ:-$ID}")
-  if [ -s "$META" ] && [ -n "$(tail -c 1 -- "$META")" ]; then
-    printf '\n' >> "$META" || return 1
-  fi
+  today=$(date +%Y-%m-%d)
   while IFS= read -r title; do
-    n=$((n + 1))
-    [ "$n" -gt "$filed" ] || continue
-    if ! FM_DATA_OVERRIDE="$DATA" "$SCRIPT_DIR/fm-tasks-axi.sh" add "$title" --mint \
-        --kind follow-up --repo "$repo" --body "Origin: $ID" >/dev/null; then
-      echo "REFUSED: could not file follow-up $n of $total from $record; $((n - 1)) are filed, and a retried teardown resumes at this one." >&2
-      return 1
+    entry="$ID ($repo): $title"
+    if [ -f "$inbox" ] && sed 's/^- [0-9-]\{10\} //' "$inbox" | grep -Fxq -- "$entry"; then
+      continue
     fi
-    printf 'followups_filed=%s\n' "$n" >> "$META" || return 1
+    new+="- $today $entry"$'\n'
   done <<EOF
 $titles
 EOF
+  if [ -n "$new" ] && ! printf '%s' "$new" >> "$inbox"; then
+    echo "REFUSED: could not keep the follow-up notes from $record in $inbox; nothing was cleaned up." >&2
+    return 1
+  fi
+  if [ -s "$META" ] && [ -n "$(tail -c 1 -- "$META")" ]; then
+    printf '\n' >> "$META" || return 1
+  fi
   printf 'followups=filed\n' >> "$META" || return 1
-  echo "filed $total follow-ups from $ID into the backlog"
+  echo "kept $total follow-up notes from $ID in $inbox; none is a task until firstmate files it"
 }
 
 # Closing the backlog item is this script's own last act on the record, not a

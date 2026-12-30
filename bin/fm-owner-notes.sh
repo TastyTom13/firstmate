@@ -29,8 +29,9 @@
 # data/owner-notes/firstmate.md; any other project collects into
 # data/owner-notes/<basename of its project path>.md. A project named "index"
 # maps to project-index.md, because index.md is the index below.
-# bin/fm-brief.sh names data/owner-notes/<repo-name>.md as required reading in
-# every ship and scout brief for that project once it exists, using `file`.
+# bin/fm-brief.sh names these files in every ship and scout brief for the
+# project, using `file`; its header owns which of this history and the short
+# <project>.rules.md beside it is required reading.
 # Usage: fm-owner-notes.sh collect <task-id> (--project <name> | --project-path <path>)
 #        fm-owner-notes.sh file <project-name>
 #        fm-owner-notes.sh backfill
