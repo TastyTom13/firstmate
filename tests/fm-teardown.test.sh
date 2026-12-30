@@ -961,7 +961,8 @@ test_teardown_files_follow_ups_before_cleanup() {
   printf '%s\n' '- Wire the renderer to the new record' '' '* Add the event log hook' 'Measure filing noise' \
     > "$case_dir/data/task-x1/follow-ups.md"
   inbox="$case_dir/data/follow-ups-inbox.md"
-  printf '%s\n' '# Kept by hand' '- 2026-01-01 older-task (project): Older note' > "$inbox"
+  printf '%s\n' '# Kept by hand' > "$inbox"
+  printf '%s' '- 2026-01-01 older-task (project): Older note' >> "$inbox"
 
   today=$(date +%Y-%m-%d)
   out=$(run_teardown "$case_dir" 2>&1) || fail "teardown failed with a follow-ups record: $out"

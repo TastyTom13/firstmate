@@ -2061,9 +2061,17 @@ teardown_file_follow_ups() {
   done <<EOF
 $titles
 EOF
-  if [ -n "$new" ] && ! printf '%s' "$new" >> "$inbox"; then
-    echo "REFUSED: could not keep the follow-up notes from $record in $inbox; nothing was cleaned up." >&2
-    return 1
+  if [ -n "$new" ]; then
+    if [ -f "$inbox" ] && [ -s "$inbox" ] && [ -n "$(tail -c 1 -- "$inbox")" ]; then
+      printf '\n' >> "$inbox" || {
+        echo "REFUSED: could not keep the follow-up notes from $record in $inbox; nothing was cleaned up." >&2
+        return 1
+      }
+    fi
+    if ! printf '%s' "$new" >> "$inbox"; then
+      echo "REFUSED: could not keep the follow-up notes from $record in $inbox; nothing was cleaned up." >&2
+      return 1
+    fi
   fi
   if [ -s "$META" ] && [ -n "$(tail -c 1 -- "$META")" ]; then
     printf '\n' >> "$META" || return 1
