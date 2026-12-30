@@ -1,0 +1,9 @@
+COMMAND: FM_HOME=<disposable> FM_SESSION_START_TIMEOUT=20 FM_SESSION_START_ENDPOINT_TIMEOUT=1 FM_BOOTSTRAP_DETECT_ONLY=1 bin/fm-session-start.sh
+OPEN ASKS: 1 open, 1 with no job. The captain's own words; no job first, then oldest first.
+Give each one with no job a job (bin/fm-ask.sh link), or mark it question-only, or stop it with the reason.
+- ask-2026-12-30-a950e24f7155 [Asked, no job yet] hello owner
+SESSION START - /var/folders/08/gk0k1cz96snd794rnghc_98r0000gn/T//fm-ask-evidence.FTnQn1
+LOCK
+lock acquired: harness pid 65090
+RECORD:
+{"id":"ask-2026-12-30-a950e24f7155","at":"2026-12-30T03:24:02Z","source":"chat","words":"hello owner\n","question_only":false,"jobs":[],"state":"asked","stopped_reason":null,"proof":null}

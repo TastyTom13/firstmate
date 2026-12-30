@@ -1,0 +1,20 @@
+ok - add saves the captain's words unchanged, in the shared one-line format
+ok - add refuses blank words and an unknown source
+ok - add saves one delivered message once, and never merges two messages
+ok - asks saved at the same moment are all kept
+ok - link, question-only, and stop record firstmate's part and refuse what is not true
+ok - no command sets merged, live, or done, and refresh undoes a hand-written one
+ok - refresh derives each state from the task list, GitHub, and an opened done check
+ok - an ask with two jobs is only as far as the slower one
+ok - refresh finishes an investigation by its report and a local landing by its record
+ok - refresh keeps the last proven state when a source cannot be read
+ok - every line and member another writer put in the record survives
+ok - a reopen line opens the ask again until a new job answers it
+ok - list --open shows the captain's words, with unpicked asks on top
+ok - list --max-bytes never passes its bound and counts what it leaves out
+ok - refresh --if-older runs only when the last one is old enough
+ok - the hook saves each captain message once, unchanged, and hands over its id
+ok - the hook drops notifications, operational input, and worker sessions
+ok - the hook reports a failed save and never blocks the message
+ok - the documented settings snippet saves a message
+exit=0
