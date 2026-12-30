@@ -1,6 +1,7 @@
 # Ask record
 
-Every message the captain sends becomes one record, and only proof can finish it.
+Every message the captain sends through the registered prompt-submit hook becomes one record, and only proof can finish it.
+Messages from a harness without that hook must be added with `bin/fm-ask.sh add` before the turn ends.
 This page is the contract of `data/asks.jsonl`: its lines, its states, what counts as proof, and how to turn the parts on.
 `bin/fm-ask.sh` is the command that writes it, and its header owns the exact commands and writer mechanics.
 
