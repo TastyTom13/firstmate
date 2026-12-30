@@ -748,6 +748,12 @@ test_local_only_fork_remote_allows() {
     || fail "fork-allow: post-teardown branch report recreated the retired task index"
   [ "$(cat "$case_dir/state/.branch-outcome-index-ready")" = 1 ] \
     || fail "fork-allow: post-teardown branch report did not publish its ready sequence"
+  # Publication is detached, so give it time to land.
+  local tries=0
+  while [ ! -e "$case_dir/state/home-summary.json" ] && [ "$tries" -lt 600 ]; do
+    sleep 0.1
+    tries=$((tries + 1))
+  done
   jq -e --arg id task-x1 '
     .schema == "fm-secondmate-home-summary.v1"
     and all(.endpoints[]; .id != $id)
@@ -7001,7 +7007,7 @@ test_status_archive_publish_and_cold_log_stay_inert() {
 }
 
 test_status_archive_pruning_failure_warns_and_completes() {
-  local case_dir rc operation
+  local case_dir rc operation named
   for operation in rm find; do
     case_dir=$(make_case "status-archive-prune-failure-$operation")
     write_meta "$case_dir" local-only ship
@@ -7013,7 +7019,8 @@ test_status_archive_pruning_failure_warns_and_completes() {
     cat > "$case_dir/fakebin/$operation" <<'SH'
 #!/usr/bin/env bash
 for arg in "$@"; do
-  case "$arg" in */unrelated-old|*/unrelated-old/status.log) exit 1 ;; esac
+  # rm names the one file; the sweep's find names the data root, not the folder.
+  case "$arg" in */unrelated-old/status.log|-mtime) exit 1 ;; esac
 done
 exec "${FM_ARCHIVE_TEST_COMMAND:?}" "$@"
 SH
@@ -7021,12 +7028,62 @@ SH
     rc=0
     FM_ARCHIVE_TEST_COMMAND="$(command -v "$operation")" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
     expect_code 0 "$rc" "unrelated archive $operation failure aborted teardown"
-    grep -E 'warning:.*unrelated-old' "$case_dir/stderr" >/dev/null || fail "pruning failure did not name its path"
+    [ "$operation" = rm ] && named=unrelated-old || named="could not scan status archives: .*/data"
+    grep -E "warning:.*$named" "$case_dir/stderr" >/dev/null || fail "pruning failure did not name its path"
     assert_grep 'current history' "$case_dir/data/task-x1/status.log" "pruning failure lost current archive"
     assert_absent "$case_dir/state/task-x1.meta" "pruning failure retained current metadata"
     assert_present "$case_dir/data/unrelated-old/status.log" "failure fixture did not preserve expired archive"
   done
   pass "retention failures warn without aborting unrelated teardown"
+}
+
+test_status_archive_sweep_is_one_daily_pass() {
+  local case_dir rc n old
+  case_dir=$(make_case status-archive-daily-sweep)
+  write_meta "$case_dir" local-only ship
+  touch "$case_dir/config/status-archive"
+  printf 'done: current history\n' > "$case_dir/state/task-x1.status"
+  for n in 1 2 3 4 5 6 7 8; do
+    mkdir -p "$case_dir/data/old-$n"
+  done
+  for old in old-1/status.log old-2/status.3.log old-3/children/kid/status.log \
+    old-3/children/kid/children/grandkid/status.log old-4/notes.log old-5/evidence/status.log; do
+    mkdir -p "$(dirname "$case_dir/data/$old")"
+    printf 'old\n' > "$case_dir/data/$old"
+    touch -t 200001010000 "$case_dir/data/$old"
+  done
+  cat > "$case_dir/fakebin/find" <<'SH'
+#!/usr/bin/env bash
+case " $* " in *' -mtime +30 '*) printf 'sweep\n' >> "$FM_SWEEP_LOG" ;; esac
+exec "${FM_ARCHIVE_TEST_COMMAND:?}" "$@"
+SH
+  chmod +x "$case_dir/fakebin/find"
+  rc=0
+  FM_SWEEP_LOG="$case_dir/sweeps" FM_ARCHIVE_TEST_COMMAND="$(command -v find)" \
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "daily sweep teardown: $(cat "$case_dir/stderr")"
+  for old in old-1/status.log old-2/status.3.log old-3/children/kid/status.log \
+    old-3/children/kid/children/grandkid/status.log; do
+    assert_absent "$case_dir/data/$old" "the sweep kept an expired archive: $old"
+  done
+  assert_present "$case_dir/data/old-4/notes.log" "the sweep removed a file it does not own"
+  assert_present "$case_dir/data/old-5/evidence/status.log" "the sweep removed a log outside the archive paths"
+  # One find per nesting level (task, child, grandchild), not one per folder.
+  [ "$(grep -c . "$case_dir/sweeps")" -eq 3 ] \
+    || fail "the sweep ran $(grep -c . "$case_dir/sweeps") finds over 9 task folders"
+
+  write_meta "$case_dir" local-only ship
+  printf 'done: second history\n' > "$case_dir/state/task-x1.status"
+  printf 'old\n' > "$case_dir/data/old-6/status.log"
+  touch -t 200001010000 "$case_dir/data/old-6/status.log"
+  : > "$case_dir/sweeps"
+  rc=0
+  FM_SWEEP_LOG="$case_dir/sweeps" FM_ARCHIVE_TEST_COMMAND="$(command -v find)" \
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "second same-day teardown: $(cat "$case_dir/stderr")"
+  [ ! -s "$case_dir/sweeps" ] || fail "a second cleanup on the same day swept again"
+  assert_present "$case_dir/data/old-6/status.log" "a second cleanup on the same day pruned"
+  pass "status archive retention is one bounded sweep a day"
 }
 
 test_status_archive_missing_status_noop() {
@@ -7235,6 +7292,7 @@ test_record_export_captures_forced_secondmate_sub_state
 test_record_export_waits_for_endpoint_quiescence_before_archiving
 test_status_archive_nested_secondmate_children
 test_status_archive_missing_status_noop
+test_status_archive_sweep_is_one_daily_pass
 test_status_archive_reuse_and_retention
 test_status_archive_unsafe_paths_refuse
 test_status_archive_failed_publish_preserves_presentation
