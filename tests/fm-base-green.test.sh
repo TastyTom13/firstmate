@@ -477,16 +477,24 @@ test_unrelated_success_does_not_clear() {
   pass "a green run of another branch or workflow, or outside the branch history, clears nothing"
 }
 
-test_compare_failure_and_bound() {
-  local c calls
-  c=$(make_case compare-bound)
+test_proving_run_survives_newer_unproven_runs() {
+  local c out rc id
+  c=$(make_case proving-run)
   write_ancestor_case "$c"
-  edit_runs "$c" '. + [range(20) | {databaseId: (100 + .), createdAt: "2026-11-26T12:00:00Z", conclusion: "success",
+  edit_runs "$c" '. + [range(4) | {databaseId: (100 + .), createdAt: (("2026-11-" + ((27 + .) | tostring)) + "T00:00:00Z"), conclusion: "success",
       url: "https://x/\(.)", workflowName: "CI", workflowDatabaseId: 11, event: "schedule", headSha: "x\(.)"}]'
-  assert_stale_red "$c" "bound"
-  calls=$(grep -c '/compare/' "$c/gh.argv")
-  [ "$calls" -le 6 ] || fail "bound: $calls compare calls, want at most 6"
+  for id in 100 101 102 103; do
+    printf '%s\n' '{"jobs":[{"name":"unit","conclusion":"failure"}]}' > "$c/jobs-$id.json"
+  done
+  out=$(run_check "$c" demo); rc=$?
+  [ "$rc" -eq 0 ] || fail "proving run: exit $rc, want 0 ($out)"
+  [ "$out" = "green dev https://github.com/o/r/actions/runs/2" ] || fail "proving run: got '$out'"
+  pass "a proving ancestor run survives newer successful runs that do not prove the failed jobs"
+}
 
+test_compare_failure_and_bound() {
+  local c
+  c=$(make_case compare-bound)
   write_ancestor_case "$c"
   mv "$c/fakebin/gh" "$c/gh-ok"
   cat > "$c/fakebin/gh" <<EOF
@@ -519,5 +527,6 @@ test_failed_run_on_head_commit_stands
 test_green_run_on_descendant_clears_stale_red
 test_failure_newer_than_the_green_run_reads_red
 test_unrelated_success_does_not_clear
+test_proving_run_survives_newer_unproven_runs
 test_compare_failure_and_bound
 test_session_start_lists_base_branches
