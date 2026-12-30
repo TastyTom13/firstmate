@@ -25,6 +25,7 @@ Do not infer this guard's scope, loop safety, or compatibility tradeoffs for tho
 | Claude's Stop auto-arm cooperation, block budget, and fail-open | [Claude cooperative mode](#claude-cooperative-mode) |
 | Cursor's parked hook | [Cursor park](#cursor-park) |
 | Antigravity's parked hook and opt-in background supervision | [Antigravity park](#antigravity-park) |
+| The report on captain asks with no job | [Captain asks with no job](#captain-asks-with-no-job) |
 | Known gaps | [Compatibility limits](#compatibility-limits) |
 | Tests and live evidence | [Regression coverage](#regression-coverage) |
 
@@ -581,6 +582,22 @@ See the [Antigravity supervision protocol](supervision-protocols/agy.md) for han
 If a passive adapter cannot invoke its SDK, or the Grok legacy fallback cannot find `grok` or a session id, the next pull-based `fm-guard.sh` call reports the problem.
 That warning uses `bin/fm-supervision-instructions.sh --repair-line`, so it always points to the active harness protocol rather than embedding another repair command.
 
+## Captain asks with no job
+
+When everything above allows the stop, the guard also reads the [ask record](ask-record.md) and reports each open ask that has no job and no question-only mark.
+A home without `data/asks.jsonl` is unaffected.
+
+- By default this is a visible warning that never holds the turn.
+  Claude shows it as a system message, and the other harnesses receive it on stderr.
+  The same set of asks is reported again only after an hour, and a new one at once.
+- With `config/ask-guard-refuse` present, the stop is refused with exit status 2 and the commands that clear it.
+  A session is refused at most three times in a row for the same asks and then gets the warning, so it can never be trapped.
+  A harness whose repeated stop is always allowed is refused once per turn.
+  Antigravity gets the warning only, because its allow response is already written when this check runs.
+
+A Claude session that does not own the home's session lock is not asked about it.
+The same step starts the record's [background refresh](ask-record.md#when-states-are-refreshed) when one is due.
+
 ## Context budget nudge
 
 The Claude Stop path carries one advisory that is not about supervision: the context-budget suggestion to `/stow` and start fresh, or compact, once the session passes about 40 percent of its context budget.
@@ -636,6 +653,7 @@ The line is delivered exactly like a supervision continuation, one stderr line w
 - Typed field precedence.
 - Malformed input.
 - Exactly-one-path safety.
+- The warning and the bounded refusal for captain asks with no job, and that a supervision block outranks both.
 
 `tests/fm-turnend-foreign-owner-arm-fix.test.sh` runs the extracted isolated executable reproduction against real auto-arm and turn-end guard scripts.
 It proves that a live foreign owner still prevents arming while repeated non-owner Stops receive a diagnostic and exit safely.

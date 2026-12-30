@@ -7,6 +7,8 @@
 # refreshed: 2026-12-03
 # fm-mail-check carries its measured sample plus the budget timeouts its
 # new .env budget cases wait out, pending a refresh from green CI.
+# fm-ask and fm-ask-hook-live-e2e carry local macOS samples, pending a refresh
+# from green CI.
 # Fork-only suites carry the weights measured on the fork's own CI before this
 # file existed, pending a refresh from green CI.
 path	duration_ms
@@ -25,6 +27,8 @@ tests/fm-agy-signals-live-e2e.test.sh	107
 tests/fm-approval-failover.test.sh	9149
 tests/fm-arm-pretool-check.test.sh	31116
 tests/fm-ask-freshness.test.sh	1000
+tests/fm-ask-hook-live-e2e.test.sh	150
+tests/fm-ask.test.sh	20000
 tests/fm-ask-user-authority.test.sh	252
 tests/fm-assertions.test.sh	157
 tests/fm-backend-autodetect-smoke.test.sh	5866

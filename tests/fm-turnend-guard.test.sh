@@ -184,6 +184,7 @@ install_guard_scripts() {
   local dir=$1
   mkdir -p "$dir/bin"
   cp "$ROOT/bin/fm-turnend-guard.sh" "$dir/bin/fm-turnend-guard.sh"
+  cp "$ROOT/bin/fm-ask.sh" "$dir/bin/fm-ask.sh"
   cp "$ROOT/bin/fm-context-budget.sh" "$dir/bin/fm-context-budget.sh"
   cp "$ROOT/bin/fm-turnend-guard-grok.sh" "$dir/bin/fm-turnend-guard-grok.sh"
   cp "$ROOT/bin/fm-operational-input.sh" "$dir/bin/fm-operational-input.sh"
@@ -2747,6 +2748,103 @@ test_hook_no_afk_ignores_poll_derived_grace() {
   pass "fm-turnend-guard: with away mode off, the poll-derived grace never applies"
 }
 
+# --- captain asks with no job -------------------------------------------------
+
+add_ask() {  # <primary dir> <words>
+  mkdir -p "$1/data" "$1/config"
+  # A fresh stamp keeps the background refresh out of these cases.
+  : > "$1/state/.ask-refreshed"
+  printf '%s' "$2" | FM_HOME="$1" "$1/bin/fm-ask.sh" add --source chat || fail "could not add an ask"
+}
+
+test_hook_reports_an_ask_with_no_job() {
+  local dir id out status
+  dir=$(make_primary_dir "$TMP_ROOT/ask-warn")
+  id=$(add_ask "$dir" "fix the login page")
+  out=$(run_hook_claude "$dir" false); status=$?
+  expect_code 0 "$status" "without the flag an ask with no job must not hold the turn"
+  printf '%s' "$out" | jq -e --arg id "$id" '.systemMessage | contains("fix the login page") and contains($id)' >/dev/null \
+    || fail "the Claude warning is not one visible message naming the ask: $out"
+  assert_equals "" "$(run_hook_claude "$dir" false)" "the same warning repeated within the hour"
+  add_ask "$dir" "and the logout page" >/dev/null
+  assert_contains "$(run_hook_claude "$dir" false)" "2 asks from the captain" "a new ask with no job must warn at once"
+  touch -t 202001010000 "$dir/state/.ask-guard"
+  out=$(run_hook "$dir" false); status=$?
+  expect_code 0 "$status" "the warning on another harness"
+  assert_contains "$out" "fix the login page" "another harness must show the warning again after an hour"
+  for id in $(FM_HOME="$dir" "$dir/bin/fm-ask.sh" list --no-job | cut -f1); do
+    FM_HOME="$dir" "$dir/bin/fm-ask.sh" question-only "$id" || fail "question-only failed"
+  done
+  assert_equals "" "$(run_hook_claude "$dir" false)" "a home whose asks are all handled must be silent"
+  pass "fm-turnend-guard: an ask with no job and no question-only mark is a visible warning"
+}
+
+test_hook_refuses_an_ask_with_no_job_when_asked_to() {
+  local dir id out status i
+  dir=$(make_primary_dir "$TMP_ROOT/ask-refuse")
+  id=$(add_ask "$dir" "fix the login page")
+  : > "$dir/config/ask-guard-refuse"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s/busy.log"\n' "$dir" > "$dir/busy-writer"
+  chmod +x "$dir/busy-writer"
+  printf 'writer=%s\nstate=%s\nid=mate\ngen=1\n' "$dir/busy-writer" "$dir/state" > "$dir/.fm-busy-stop"
+  for i in 1 2 3; do
+    out=$(run_hook_claude "$dir" true); status=$?
+    expect_code 2 "$status" "refusal $i"
+    assert_contains "$out" "$id: fix the login page" "the refusal must name the ask"
+    assert_contains "$out" "bin/fm-ask.sh link" "the refusal must say how to clear it"
+  done
+  assert_grep "apply $dir/state mate busy --gen 1 --source claude-hook --event stop-blocked" "$dir/busy.log" \
+    "a refused stop must be recorded as busy"
+  out=$(run_hook_claude "$dir" true); status=$?
+  expect_code 0 "$status" "the fourth stop in a row must end, so a session can never be trapped"
+  out=$(run_hook "$dir" true); status=$?
+  expect_code 0 "$status" "another harness's stop that already follows a block"
+  add_ask "$dir" "a second ask" >/dev/null
+  run_hook_claude "$dir" true >/dev/null; expect_code 2 "$?" "a new ask must be refused afresh"
+  : > "$dir/state/job-1.meta"
+  for id in $(FM_HOME="$dir" "$dir/bin/fm-ask.sh" list --no-job | cut -f1); do
+    FM_HOME="$dir" "$dir/bin/fm-ask.sh" link "$id" job-1 || fail "link failed"
+  done
+  rm "$dir/state/job-1.meta"
+  out=$(run_hook_claude "$dir" true); status=$?
+  expect_code 0 "$status" "a stop after every ask got its job"
+  assert_equals "" "$out" "a stop after every ask got its job must be silent"
+  pass "fm-turnend-guard: config/ask-guard-refuse turns the warning into a bounded refusal"
+}
+
+test_hook_supervision_block_outranks_asks() {
+  local dir out status
+  dir=$(make_primary_dir "$TMP_ROOT/ask-order")
+  add_ask "$dir" "fix the login page" >/dev/null
+  : > "$dir/config/ask-guard-refuse"
+  : > "$dir/state/task1.meta"
+  out=$(run_hook "$dir" false); status=$?
+  expect_code 2 "$status" "a blind turn end"
+  assert_contains "$out" "TURN WOULD END BLIND" "the supervision block must win"
+  assert_not_contains "$out" "fix the login page" "the ask report must not dilute the supervision block"
+  pass "fm-turnend-guard: the ask report runs only when supervision allows the stop"
+}
+
+test_hook_keeps_the_ask_states_fresh() {
+  local dir i
+  dir=$(make_primary_dir "$TMP_ROOT/ask-refresh")
+  add_ask "$dir" "fix the login page" >/dev/null
+  touch -t 202001010000 "$dir/state/.ask-refreshed"
+  run_hook "$dir" false >/dev/null
+  for i in $(seq 1 100); do
+    [ -z "$(find "$dir/state/.ask-refreshed" -mmin +5)" ] && break
+    sleep 0.1
+  done
+  [ -z "$(find "$dir/state/.ask-refreshed" -mmin +5)" ] || fail "a turn end did not start the due refresh"
+  printf '{"id":"x\n' > "$dir/data/asks.jsonl"
+  chmod 000 "$dir/data/asks.jsonl"
+  if [ ! -r "$dir/data/asks.jsonl" ]; then
+    assert_contains "$(run_hook "$dir" false)" "cannot be read" "an unreadable record must be said, not passed over"
+  fi
+  chmod 600 "$dir/data/asks.jsonl"
+  pass "fm-turnend-guard: a turn end keeps the ask states fresh and reports an unreadable record"
+}
+
 test_predicate_healthy_no_inflight
 test_predicate_unhealthy_no_beacon
 test_predicate_unhealthy_stale_beacon
@@ -2845,3 +2943,7 @@ test_hook_away_daemon_allows_beacon_within_poll_derived_grace
 test_hook_away_daemon_blocks_dead_daemon_despite_poll_derived_grace
 test_hook_away_daemon_blocks_beacon_older_than_poll_derived_grace
 test_hook_no_afk_ignores_poll_derived_grace
+test_hook_reports_an_ask_with_no_job
+test_hook_refuses_an_ask_with_no_job_when_asked_to
+test_hook_supervision_block_outranks_asks
+test_hook_keeps_the_ask_states_fresh

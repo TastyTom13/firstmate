@@ -857,6 +857,12 @@ A Secondmate on a remote route is covered the same way: the primary resolves and
 The presence flag is session-scoped enablement, so it transfers at launch and is left unchanged by live convergence into a running home.
 See [`trace-context.md`](trace-context.md) for carrier semantics, supported routes, the manual fleet-restart requirement, the session boundary, and safety limits; `bin/fm-trace-context-lib.sh`'s header owns the exact mechanics, and [`verification/trace-context.md`](verification/trace-context.md) records repeatable evidence.
 
+## Ask record (config/ask-guard-refuse)
+
+The optional local, gitignored `config/ask-guard-refuse` presence flag makes the turn-end guard refuse, instead of only warn, while a captain ask has no job and no question-only mark.
+It is not inherited by secondmate homes, and it has no effect in a home without `data/asks.jsonl`.
+See [`ask-record.md`](ask-record.md) for the record and the hook that fills it, and [`turnend-guard.md`](turnend-guard.md#captain-asks-with-no-job) for the refusal's bounds.
+
 ## Fleet activity ledger (config/fleet-ledger)
 
 See [`fleet-ledger.md`](fleet-ledger.md) for the opt-in setup, record contract, and limits.
@@ -4195,6 +4201,8 @@ FM_REMOTE_INHERIT_PUSH_JOBS=4   # inherited items one remote inheritance push se
 FM_TASKS_AXI_COMPATIBLE=   # internal one-hop handoff of an already-computed tasks-axi compatibility verdict (0 or 1); consumed when bin/fm-tasks-axi-lib.sh is sourced
 FM_TASKS_AXI_CHECK_REASON=   # internal one-hop handoff of the reason behind that verdict (compatible, version, or the capability probes the build fails); consumed when bin/fm-tasks-axi-lib.sh is sourced, and it keeps the OUTDATED requirement text from repeating the probes
 FM_GUARD_READ_ONLY=0    # internal/read-only guard mode: keep alarms but suppress drain, supervision repair, and checkout repair commands
+FM_ASK_REFRESH_SECS=600   # age in seconds at which a primary turn end starts a background bin/fm-ask.sh refresh
+FM_ASK_READ_TIMEOUT=20   # seconds bounding each network read of bin/fm-ask.sh refresh; invalid or zero falls back to 20
 FM_CONTEXT_WINDOW=   # real context window for bin/fm-context-budget.sh; unset falls back to CLAUDE_CODE_AUTO_COMPACT_WINDOW, then 200000; see "Context budget nudge"
 FM_CONTEXT_BUDGET=500000   # tokens at which bin/fm-context-budget.sh's nudge is fully due; clamped to the real window
 FM_CONTEXT_NUDGE_SUGGEST=   # token threshold for the suggest-at-next-quiet-moment band; default 40 percent of FM_CONTEXT_BUDGET
