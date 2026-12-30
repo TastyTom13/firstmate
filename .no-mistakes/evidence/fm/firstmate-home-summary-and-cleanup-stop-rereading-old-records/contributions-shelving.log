@@ -1,0 +1,4 @@
+== focused contribution shelving scenarios ==
+ok - finished PR record files are shelved, stay counted while linked, and come back on a write
+ok - a shelved closed PR that is still linked is observed again when it reopens
+exit=0

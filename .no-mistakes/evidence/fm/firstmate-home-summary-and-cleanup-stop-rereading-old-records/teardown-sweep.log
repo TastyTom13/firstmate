@@ -1,0 +1,4 @@
+== focused status archive sweep scenario ==
+ok - teardown leaves opencode's busy plugin in the returned pool worktree as on main
+ok - status archive retention is one bounded sweep a day
+exit=0
