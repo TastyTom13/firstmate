@@ -514,6 +514,7 @@ teardown_prune_status_archives() {
   today=$(date -u +%Y-%m-%d)
   [ ! -L "$stamp" ] || return 0
   [ ! -f "$stamp" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$today" ] || return 0
+  printf '%s\n' "$today" > "$stamp" || echo "warning: could not claim the status archive sweep" >&2
   root=$(CDPATH='' cd -- "$DATA" && pwd -P) || return 0
   level=("$root")
   while [ "${#level[@]}" -gt 0 ]; do
@@ -537,7 +538,6 @@ teardown_prune_status_archives() {
     done
     level=(${next[@]+"${next[@]}"})
   done
-  printf '%s\n' "$today" > "$stamp" || echo "warning: could not record the status archive sweep" >&2
   return 0
 }
 
