@@ -507,29 +507,44 @@ teardown_archive_directory() {  # <directory>
   mkdir -p -- "$1"
 }
 
-teardown_prune_status_archives() {  # <task-directory>
-  local dir=$1 child file suffix
-  [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
-  while IFS= read -r -d '' file; do
-    suffix=${file##*/}
-    case "$suffix" in
-      status.log|.status-archive.*) ;;
-      *) suffix=${suffix#status.}; suffix=${suffix%.log}
-         case "$suffix" in ''|*[!0-9]*) continue ;; esac ;;
-    esac
-    rm -f -- "$file" || echo "warning: could not prune status archive: $file" >&2
-  done < <(find "$dir" -maxdepth 1 -type f \
-    \( -name status.log -o -name 'status.[0-9]*.log' -o -name '.status-archive.*' \) \
-    -mtime +30 -print0 || echo "warning: could not scan status archives: $dir" >&2)
-  [ ! -L "$dir/children" ] || return 0
-  for child in "$dir/children"/*; do
-    teardown_prune_status_archives "$child"
+# Retention runs at the first opted-in archival of each UTC day, with one find
+# per nesting level (task folders, then retired children), so a cleanup never
+# pays one process per old task folder.
+teardown_prune_status_archives() {
+  local root file suffix dir children today stamp="$STATE/.status-archive-swept"
+  local -a level next
+  today=$(date -u +%Y-%m-%d)
+  [ ! -L "$stamp" ] || return 0
+  [ ! -f "$stamp" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$today" ] || return 0
+  printf '%s\n' "$today" > "$stamp" || echo "warning: could not claim the status archive sweep" >&2
+  root=$(CDPATH='' cd -- "$DATA" && pwd -P) || return 0
+  level=("$root")
+  while [ "${#level[@]}" -gt 0 ]; do
+    while IFS= read -r -d '' file; do
+      suffix=${file##*/}
+      case "$suffix" in
+        status.log|.status-archive.*) ;;
+        *) suffix=${suffix#status.}; suffix=${suffix%.log}
+           case "$suffix" in ''|*[!0-9]*) continue ;; esac ;;
+      esac
+      rm -f -- "$file" || echo "warning: could not prune status archive: $file" >&2
+    done < <(find "${level[@]}" -mindepth 2 -maxdepth 2 -type f \
+      \( -name status.log -o -name 'status.[0-9]*.log' -o -name '.status-archive.*' \) \
+      -mtime +30 -print0 || echo "warning: could not scan status archives: $root" >&2)
+    next=()
+    for dir in "${level[@]}"; do
+      for children in "$dir"/*/children; do
+        [ -d "$children" ] && [ ! -L "$children" ] && [ ! -L "${children%/children}" ] || continue
+        next+=("$children")
+      done
+    done
+    level=(${next[@]+"${next[@]}"})
   done
   return 0
 }
 
 teardown_retire_status() {  # <state> <task-id> [<archive-relative-directory>]
-  local state=$1 task=$2 relative=${3:-$2} dir part archive n=0 entry
+  local state=$1 task=$2 relative=${3:-$2} dir part archive n=0
   if [ ! -e "$CONFIG/status-archive" ]; then
     status_retire_presentation_task "$state" "$task" || return $?
     rm -f -- "$state/.paused-overdue-$task" || return 1
@@ -569,9 +584,7 @@ teardown_retire_status() {  # <state> <task-id> [<archive-relative-directory>]
     return 1
   }
   rm -f -- "$state/.paused-overdue-$task" || return 1
-  for entry in "$DATA"/*; do
-    teardown_prune_status_archives "$entry"
-  done
+  teardown_prune_status_archives
 }
 
 teardown_export_records() {  # <state> <task-id>
@@ -1386,7 +1399,7 @@ else
   remote_teardown_rc=$?
 fi
 if [ "$remote_teardown_rc" -eq 0 ] || [ "$remote_teardown_rc" -eq "$TEARDOWN_LOST_SLOT_EXIT" ]; then
-  "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort || true
+  "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach || true
   exit "$remote_teardown_rc"
 fi
 [ "$remote_teardown_rc" -eq 3 ] || exit "$remote_teardown_rc"
@@ -4674,7 +4687,7 @@ fi
 # A secondmate retirement may remove the home containing an overridden control
 # state directory. Do not let the side-band refresh recreate that retired home.
 if [ -d "$STATE" ]; then
-  "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort || true
+  "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach || true
 fi
 if [ "$TEARDOWN_POOL_SLOT_LOST" = 1 ]; then
   echo "teardown $ID finished its cleanup and removed its task record, but a returned pool slot did not come back clean (see the warning above); clear those paths so the pool can reuse the slot" >&2

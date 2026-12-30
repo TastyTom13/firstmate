@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # fm-home-summary-refresh.sh - publish this home's structured summary ledger.
 #
-# Usage: fm-home-summary-refresh.sh [--best-effort]
+# Usage: fm-home-summary-refresh.sh [--best-effort | --detach]
+#
+# --detach starts a --best-effort refresh in the background and returns at once,
+# so no caller waits in line for this side-band publication. It skips when a
+# refresh already holds the lock (FM_HOME_SUMMARY_IF_IDLE=1). Session start,
+# spawn, and teardown use it; the watcher detaches its own.
 #
 # The published state/home-summary.json is the exact
 # `fm-fleet-snapshot.sh --secondmate-home-summary` document for this FM_HOME.
@@ -13,6 +18,9 @@
 # temporary file on the state directory's filesystem, then renames it over the
 # ledger. After a failed, interrupted, or killed refresh, the ledger path holds
 # either the prior complete document or the new complete document, never torn output.
+# The temporary files carry the parent's process id, and the parent removes them
+# when its worker fails or is killed. A later refresh removes any left behind by
+# a killed caller tree once it holds the lock.
 # A home-local refresh lock serializes concurrent triggers so an older in-flight
 # summary cannot overwrite one computed after a later status change. The shared
 # timeout owner bounds the complete refresh with FM_HOME_SUMMARY_TIMEOUT
@@ -22,8 +30,8 @@
 # With --best-effort, a failure is appended to the bounded home-local
 # state/.home-summary-refresh.log when available, with stderr as the bounded
 # fallback, and the command exits zero. Session start, watcher, spawn, and
-# teardown use that mode so this side-band publication can never change their
-# result. Without it, failures are printed and returned to the direct caller
+# teardown use that mode, directly or through --detach, so this side-band
+# publication can never change their result. Without it, failures are printed and returned to the direct caller
 # for tests and diagnostics.
 set -u
 
@@ -59,6 +67,10 @@ usage() {
 case "${1:-}" in
   '') ;;
   --best-effort) BEST_EFFORT=1 ;;
+  --detach)
+    FM_HOME_SUMMARY_IF_IDLE=1 "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort </dev/null >/dev/null 2>&1 &
+    exit 0
+    ;;
   --_worker)
     HOME_SUMMARY_MODE=worker
     BEST_EFFORT=${FM_HOME_SUMMARY_WORKER_BEST_EFFORT:-0}
@@ -115,11 +127,13 @@ home_summary_refresh_once() {
     fm_lock_acquire_wait "$REFRESH_LOCK"
   fi
   HOME_SUMMARY_LOCK_HELD=1
-  HOME_SUMMARY_TMP=$(umask 077; mktemp "$STATE/.home-summary.json.XXXXXX") || {
+  # Only the lock holder creates these, so any present now are orphans.
+  rm -f -- "$STATE"/.home-summary.json.* "$STATE"/.home-summary-error.* 2>/dev/null || true
+  HOME_SUMMARY_TMP=$(umask 077; mktemp "$STATE/.home-summary.json.${FM_HOME_SUMMARY_TMP_TAG:-0}.XXXXXX") || {
     home_summary_fail "could not create an atomic publication file in $STATE"
     return 1
   }
-  HOME_SUMMARY_ERR_TMP=$(umask 077; mktemp "$STATE/.home-summary-error.XXXXXX") || {
+  HOME_SUMMARY_ERR_TMP=$(umask 077; mktemp "$STATE/.home-summary-error.${FM_HOME_SUMMARY_TMP_TAG:-0}.XXXXXX") || {
     home_summary_fail "could not create a producer diagnostic file in $STATE"
     return 1
   }
@@ -220,11 +234,14 @@ if [ "$HOME_SUMMARY_MODE" = parent ]; then
   if fm_run_timed "$HOME_SUMMARY_TIMEOUT" env \
     FM_HOME_SUMMARY_WORKER_BEST_EFFORT="$BEST_EFFORT" \
     FM_HOME_SUMMARY_IF_IDLE="$HOME_SUMMARY_IF_IDLE" \
+    FM_HOME_SUMMARY_TMP_TAG="$$" \
     "$SCRIPT_DIR/fm-home-summary-refresh.sh" --_worker; then
     exit 0
   else
     refresh_rc=$?
   fi
+  # A killed worker may never have run its traps.
+  rm -f -- "$STATE/.home-summary.json.$$".* "$STATE/.home-summary-error.$$".* 2>/dev/null || true
   if [ "$BEST_EFFORT" -eq 1 ]; then
     if [ "$refresh_rc" -eq 124 ]; then
       parent_error="refresh exceeded its ${HOME_SUMMARY_TIMEOUT}-second deadline"

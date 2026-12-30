@@ -822,6 +822,12 @@ EOF
 
   out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
 
+  # Publication is detached, so give it time to land.
+  local tries=0
+  while [ ! -e "$home/state/home-summary.json" ] && [ "$tries" -lt 600 ]; do
+    sleep 0.1
+    tries=$((tries + 1))
+  done
   jq -e --arg home "$home" '
     .schema == "fm-secondmate-home-summary.v1"
     and .home == $home
@@ -1541,7 +1547,15 @@ EOF
   assert_not_contains "$out" "STARTUP TRUNCATED - SESSION START" \
     "a bounded endpoint-read hang raised the whole-digest truncation banner"
 
-  stray=$(pgrep -f "$fakebin/herdr" 2>/dev/null | wc -l | tr -d ' ')
+  # The detached summary refresh may still be inside its own bounded read. The
+  # fake sleeps 300s, so a process nothing ends is still there after this wait.
+  local tries=0
+  while :; do
+    stray=$(pgrep -f "$fakebin/herdr" 2>/dev/null | wc -l | tr -d ' ')
+    [ "$stray" -ne 0 ] && [ "$tries" -lt 300 ] || break
+    sleep 0.1
+    tries=$((tries + 1))
+  done
   [ "$stray" -eq 0 ] || fail "the per-task read bound left $stray hung herdr process(es) behind"
 
   pass "a hung per-task endpoint read hits its configured bound, reports the task, and leaves nothing stuck"

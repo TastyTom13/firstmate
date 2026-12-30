@@ -37,6 +37,15 @@
 # observation, verdict, seen event tokens, pending events, notified tokens,
 # unanswered-thread and pull-request re-raise state, and retired provenance
 # once retired.
+# Once every record of a file is a merged or closed pull request (or captain
+# retired) with nothing pending, poll shelves the file: it renames it to
+# contributions.done.json in the same folder, at most 200 files per poll. A file
+# stays active while its task is an open captain hold or declares a PR policy.
+# A shelved file is read only for a task that the backlog, a live task or the
+# command itself still names, so a read costs what is open, not what was ever
+# filed. Any write for that task brings the file back first. An unnamed shelved
+# pull request therefore drops out of coverage and owned, and a reopen of it is
+# no longer seen.
 # observation is one coherent forge read (a PR head is rechecked after fetching
 # checks/reviews). Checks are normalized by name, id, started_at, status and
 # conclusion; projection picks the newest attempt per distinct name. The last
@@ -290,9 +299,16 @@ jq_lib() { # jq options/program via final argument
   jq -L "$SCRIPT_DIR" "$@" "include \"fm-contributions\"; $program"
 }
 
-read_saved() {
-  local file dir task
-  local -a files=() tasks=() rejected=()
+unshelve() { # task: bring a shelved record file back before it is used in place
+  local file="$DATA/$1/contributions.json" shelved="$DATA/$1/contributions.done.json"
+  [ -f "$shelved" ] && [ ! -L "$shelved" ] && [ ! -e "$file" ] && [ ! -L "$file" ] || return 0
+  mv -- "$shelved" "$file"
+}
+
+read_saved() { # [input-json-file-or-empty] [task...]: whose shelved files are read too
+  local file dir task input=${1:-/dev/null}
+  [ "$#" -eq 0 ] || shift
+  local -a files=() tasks=() rejected=() candidates=()
   ERRORS=0
   printf '[]\n' > "$TMP/rejected.json"
   if [ -L "$DATA" ]; then
@@ -301,8 +317,21 @@ read_saved() {
   # One find names every oversized record, so a home with thousands of saved
   # records spends no process per file on the size test.
   local oversized
-  oversized=$'\n'$(find "$DATA" -mindepth 2 -maxdepth 2 -name contributions.json -type f -size +1048576c -print 2>/dev/null || true)$'\n'
+  oversized=$'\n'$(find "$DATA" -mindepth 2 -maxdepth 2 \( -name contributions.json -o -name contributions.done.json \) \
+    -type f -size +1048576c -print 2>/dev/null || true)$'\n'
   for file in "$DATA"/*/contributions.json; do
+    candidates+=("$file")
+  done
+  while IFS= read -r task; do
+    file="$DATA/$task/contributions.done.json"
+    [ -e "$file" ] || [ -L "$file" ] || continue
+    fm_pr_task_id_valid "$task" || continue
+    [ ! -e "$DATA/$task/contributions.json" ] && [ ! -L "$DATA/$task/contributions.json" ] || continue
+    candidates+=("$file")
+  done < <(jq -nr --slurpfile input "$input" '
+    [($input[0].tasks // [])[].id, (($input[0].backlog.records // [])[] | select(.structured == true) | .id)]
+    + $ARGS.positional | map(strings) | unique[]' --args "$@")
+  for file in "${candidates[@]}"; do
     [ -e "$file" ] || [ -L "$file" ] || continue
     fm_dirname_to dir "$file"
     fm_basename_to task "$dir"
@@ -384,6 +413,7 @@ write_record() { # task record-json-file
   dir="$DATA/$task"
   [ ! -L "$dir" ] || fail 'contribution directory is a symlink'
   mkdir -p "$dir"
+  unshelve "$task"
   file="$dir/contributions.json"
   device=$(fm_pr_file_device "$dir")
   fm_pr_regular_destination_on_device_or_absent "$file" "$device" || fail 'unsafe contribution record destination'
@@ -682,7 +712,7 @@ publish_pending() { # task canonical-url record-file
 
 terminal_hold_event() { # task canonical-url
   local task=$1 url=$2 policy="$DATA/$1/hold-pr-policy.json" err
-  [ -f "$CONFIG/hold-pr-settle" ] || return 0
+  [ -f "$CONFIG/hold-pr-settle" ] && [ -f "$DATA/$task/contributions.json" ] || return 0
   jq -e --arg url "$url" '.records[] | select(.url == $url and .kind == "pr"
     and .error == null and .retired == null and (.observation.state | IN("merged","closed")))' \
     "$DATA/$task/contributions.json" > "$TMP/terminal.json" || return 0
@@ -750,6 +780,27 @@ clear_unsupported_errors() {
     | [$task,.url] | @tsv')
 }
 
+shelve_final() {
+  local task dir moved=0
+  while IFS= read -r task; do
+    fm_pr_task_id_valid "$task" || continue
+    dir="$DATA/$task"
+    [ ! -L "$dir" ] && [ -f "$dir/contributions.json" ] && [ ! -L "$dir/contributions.json" ] || continue
+    [ ! -e "$dir/hold-pr-policy.json" ] && [ ! -L "$dir/hold-pr-policy.json" ] || continue
+    [ ! -e "$dir/contributions.done.json" ] && [ ! -L "$dir/contributions.done.json" ] || continue
+    mv -- "$dir/contributions.json" "$dir/contributions.done.json" || continue
+    moved=$((moved + 1))
+    # One move is one process, so a large backlog drains over several polls.
+    [ "$moved" -lt 200 ] || break
+  done < <(jq -r --slurpfile input "$TMP/input.json" '
+    [$input[0].backlog.records[]? | select(.structured == true and .hold_bucket != null) | .id] as $held
+    | .[] | .task as $task
+    | select(($held | index($task)) == null and (.records | length) > 0
+        and all(.records[]; (.pending | length) == 0 and (.retired != null
+          or (.kind == "pr" and .error == null and (.observation.state | IN("merged","closed"))))))
+    | $task' "$TMP/saved.json")
+}
+
 read_schedule() {
   local file="$STATE/contributions-poll.json" device
   device=$(fm_pr_file_device "$STATE")
@@ -780,16 +831,15 @@ record_attempt() { # supported URL; scheduling evidence only
 }
 
 poll() {
-  local task url old error observed why input_pid unreported=$'\n'
+  local task url old error observed why unreported=$'\n'
   local -a row
   acquire
-  # The two local reads share nothing, so the check waits only for the slower one.
-  get_input &
-  input_pid=$!
-  read_saved
-  wait "$input_pid" || exit 1
+  # The input names which shelved files are still needed, so it is read first.
+  get_input || exit 1
+  read_saved "$TMP/input.json"
   [ "$ERRORS" -eq 0 ] || printf 'contributions: %s unreadable durable record(s)\n' "$ERRORS"
   clear_unsupported_errors
+  shelve_final
   read_schedule
   # Each line gives one supported URL's settlement status, the URL itself,
   # and its eligible owners.
@@ -831,9 +881,14 @@ poll() {
         [ "${row[0]}" != final ] || settle_final "${row[@]:1}"
         [ -f "$CONFIG/hold-pr-settle" ] || continue
         for task in "${row[@]:2}"; do
+          # A closure still owed, or a declared policy, needs the file in place.
           case "${row[0]}:$unreported" in
-            final:*|*$'\n'"$task"$'\t'"${row[1]}"$'\n'*) ;;
-            *) [ -f "$DATA/$task/hold-pr-policy.json" ] || continue ;;
+            *$'\n'"$task"$'\t'"${row[1]}"$'\n'*) unshelve "$task" ;;
+            *)
+              if [ -f "$DATA/$task/hold-pr-policy.json" ]; then unshelve "$task"
+              elif [ "${row[0]}" != final ]; then continue
+              fi
+              ;;
           esac
           terminal_hold_event "$task" "${row[1]}"
         done
@@ -957,7 +1012,7 @@ arm() {
   local -a shim
   acquire
   if [ "${1:-}" = --if-owned ]; then
-    get_input; read_saved
+    get_input; read_saved "$TMP/input.json"
     if [ "$ERRORS" -eq 0 ] && ! jq_lib -ne --slurpfile input "$TMP/input.json" \
       --slurpfile saved "$TMP/saved.json" 'known($input[0];$saved[0]) | length > 0' >/dev/null; then
       return 0
@@ -990,13 +1045,13 @@ arm() {
 case "${1:-}" in
   snapshot)
     [ "$#" -ge 2 ] && [ "$#" -le 3 ] || fail 'snapshot needs canonical input'
-    read_saved
+    read_saved "$2"
     project "$2" "${3:-}"
     ;;
   poll) poll ;;
   arm) arm "${2:-}" ;;
   owned)
-    get_input; read_saved
+    get_input; read_saved "$TMP/input.json"
     [ "$ERRORS" -eq 0 ] || fail "$ERRORS unreadable contribution record(s); ownership is unverified"
     jq_lib -n --slurpfile input "$TMP/input.json" --slurpfile saved "$TMP/saved.json" '
       [$saved[0][] | .records[] | select(.error == null and (.observation.state | IN("merged","closed"))) | .url] as $final
@@ -1010,7 +1065,7 @@ case "${1:-}" in
     fm_pr_task_id_valid "$task" || fail 'invalid contribution task'
     jq_lib -ne --arg url "$url" '$url | supported_url' >/dev/null \
       || fail 'enroll needs a canonical github.com PR or issue URL'
-    acquire; read_saved
+    acquire; read_saved '' "$task"
     [ "$ERRORS" -eq 0 ] || fail "$ERRORS unreadable contribution record(s); enrollment is unverified"
     if jq -e --arg task "$task" --arg url "$url" 'any(.[] | select(.task == $task) | .records[]; .url == $url and .retired != null)' "$TMP/saved.json" >/dev/null; then
       fail 'contribution is retired for this task; enrollment refused'
@@ -1029,7 +1084,7 @@ case "${1:-}" in
     action=$1; shift
     [ "$#" -ge 3 ] || fail 'task, URL and evidence required'
     task=$1; url=$2; shift 2
-    acquire; get_input; read_saved
+    acquire; get_input; read_saved "$TMP/input.json" "$task"
     jq_lib -ne --slurpfile input "$TMP/input.json" --arg task "$task" --arg url "$url" --slurpfile saved "$TMP/saved.json" \
       'any(known($input[0];$saved[0])[]; .task == $task and .url == $url)' >/dev/null \
       || fail 'contribution is not owned by this durable task'
@@ -1065,7 +1120,7 @@ case "${1:-}" in
     fm_pr_task_id_valid "$task" || fail 'invalid contribution task'
     [ "$4" = captain ] || fail "invalid retire actor '$4'; expected: captain"
     [ -n "${5//[[:space:]]/}" ] || fail 'retire needs a non-empty reason'
-    acquire; read_saved
+    acquire; read_saved '' "$task"
     jq -e --arg task "$task" --arg url "$url" '.[] | select(.task == $task) | .records[] | select(.url == $url)' "$TMP/saved.json" > "$TMP/row.json" \
       || fail 'contribution is not recorded for this durable task'
     if jq -e '.retired != null' "$TMP/row.json" >/dev/null; then

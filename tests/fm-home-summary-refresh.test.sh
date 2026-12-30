@@ -514,6 +514,57 @@ grep -F 'refresh exceeded its 1-second deadline' \
   || fail "publication validation timeout was not logged"
 pass "best-effort refresh bounds validation and publication"
 
+no_refresh_temps() {
+  local file
+  for file in "$HOME_DIR/state"/.home-summary.json.* "$HOME_DIR/state"/.home-summary-error.*; do
+    [ ! -e "$file" ] || return 1
+  done
+}
+
+# A worker that cannot run its own traps, because a child ignores TERM until the
+# whole group is killed, must still leave no temporary file behind.
+STUBBORNBIN="$TMP_ROOT/stubbornbin"
+mkdir -p "$STUBBORNBIN"
+cat > "$STUBBORNBIN/jq" <<'SH'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  case "$arg" in
+    */.home-summary.json.*) trap '' TERM; : > "$FM_TEST_STUBBORN_MARKER"; sleep 30 ;;
+  esac
+done
+exec "$FM_TEST_REAL_JQ" "$@"
+SH
+chmod +x "$STUBBORNBIN/jq"
+PATH="$STUBBORNBIN:$FAKEBIN:$PATH" FM_TEST_REAL_JQ="$REAL_JQ" \
+  FM_TEST_STUBBORN_MARKER="$TMP_ROOT/stubborn-reached" \
+  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" FM_HOME_SUMMARY_TIMEOUT=20 \
+  "$WRITER" --best-effort || fail "a killed refresh changed the best-effort caller result"
+[ -e "$TMP_ROOT/stubborn-reached" ] || fail "the refresh was killed before it reached validation"
+no_refresh_temps || fail "a killed refresh left its temporary files behind"
+pass "a killed refresh removes its own temporary files"
+
+# Nothing can clean up after a killed caller tree, so the next refresh removes
+# what it finds: only the lock holder creates these files.
+: > "$HOME_DIR/state/.home-summary.json.orphan"
+: > "$HOME_DIR/state/.home-summary-error.orphan"
+run_writer "$NOW_THREE" "$EPOCH_THREE" || fail "refresh beside orphaned temporary files failed"
+no_refresh_temps || fail "a refresh left orphaned temporary files behind"
+pass "the next refresh removes orphaned temporary files"
+
+# --detach is what session start, spawn and teardown use: it returns at once and
+# publishes afterwards.
+rm -f "$HOME_DIR/state/home-summary.json"
+DETACH_MARKER="$TMP_ROOT/detach-no-mistakes.pid"
+started=$(date +%s)
+PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
+  FM_SNAPSHOT_NOW="$NOW_THREE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_THREE" \
+  FM_TEST_NM_MARKER="$DETACH_MARKER" FM_TEST_NM_SLEEP=6 \
+  "$WRITER" --detach || fail "detached refresh returned failure"
+[ "$(( $(date +%s) - started ))" -lt 5 ] || fail "detached refresh made its caller wait"
+[ ! -e "$HOME_DIR/state/home-summary.json" ] || fail "detached refresh published before its producer finished"
+wait_for_ledger_generation "$NOW_THREE" 600 || fail "detached refresh never published the ledger"
+pass "a detached refresh publishes without making its caller wait"
+
 MKBIN="$TMP_ROOT/mkdir-hangbin"
 REAL_MKDIR=$(command -v mkdir)
 mkdir -p "$MKBIN"
