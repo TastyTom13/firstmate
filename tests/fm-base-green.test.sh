@@ -300,7 +300,7 @@ test_dispatch_head_run_clears_stale_red() {
   out=$(run_check "$c" demo); rc=$?
   [ "$rc" -eq 0 ] || fail "dispatch: exit $rc, want 0 ($out)"
   [ "$out" = "green dev https://github.com/o/r/actions/runs/2" ] || fail "dispatch: got '$out'"
-  printf '%s\n' '{"jobs":[{"name":"unit","conclusion":"success"}]}' > "$c/jobs-2.json"
+  printf '%s\n' '{"jobs":[{"name":"unit","conclusion":"success"},{"name":"e2e (chrome, 1)","conclusion":"skipped"}]}' > "$c/jobs-2.json"
   out=$(run_check "$c" demo); rc=$?
   [ "$rc" -eq 1 ] || fail "dispatch unproven job: exit $rc, want 1 ($out)"
   [ "$out" = "$STALE_RED" ] || fail "dispatch unproven job: got '$out'"
@@ -313,7 +313,6 @@ test_unproven_job_keeps_stale_red() {
   write_stale_case "$c" failure schedule success
   for jobs in \
     '{"jobs":[{"name":"unit","conclusion":"success"},{"name":"e2e (chrome, 1)","conclusion":"skipped"}]}' \
-    '{"jobs":[{"name":"unit","conclusion":"success"}]}' \
     '{"jobs":[{"name":"unit","conclusion":"success"},{"name":"e2e (chrome, 1)","conclusion":"failure"}]}'; do
     printf '%s\n' "$jobs" > "$c/jobs-2.json"
     out=$(run_check "$c" demo); rc=$?
@@ -336,6 +335,47 @@ test_no_head_run_keeps_gating_verdict() {
   [ "$rc" -eq 1 ] || fail "no head run: exit $rc, want 1 ($out)"
   [ "$out" = "$STALE_RED" ] || fail "no head run: got '$out'"
   pass "with no run on the branch head, the newest gating run keeps the verdict; a green run on another commit cannot override it"
+}
+
+test_job_gone_from_green_head_run() {
+  local c out rc
+  c=$(make_case job-gone)
+  write_stale_case "$c" failure schedule success
+  printf '%s\n' '{"jobs":[{"name":"full","conclusion":"success"},{"name":"deploy","conclusion":"skipped"}]}' > "$c/jobs-2.json"
+  out=$(run_check "$c" demo); rc=$?
+  [ "$rc" -eq 0 ] || fail "job gone: exit $rc, want 0 ($out)"
+  [ "$out" = "green dev https://github.com/o/r/actions/runs/2" ] || fail "job gone: got '$out'"
+  pass "failed jobs that no longer exist are replaced by a green run on the branch head"
+}
+
+test_job_gone_but_head_run_unproven() {
+  local c out rc jobs
+  c=$(make_case job-gone-unproven)
+  write_stale_case "$c" failure schedule success
+  for jobs in \
+    '{"jobs":[{"name":"full","conclusion":"success"},{"name":"other","conclusion":"failure"}]}' \
+    '{"jobs":[{"name":"full","conclusion":"success"},{"name":"other","conclusion":"cancelled"}]}' \
+    '{"jobs":[{"name":"full","conclusion":"skipped"}]}' \
+    '{"jobs":[]}'; do
+    printf '%s\n' "$jobs" > "$c/jobs-2.json"
+    out=$(run_check "$c" demo); rc=$?
+    [ "$rc" -eq 1 ] || fail "job gone unproven: exit $rc, want 1 ($out) for $jobs"
+    [ "$out" = "$STALE_RED" ] || fail "job gone unproven: got '$out' for $jobs"
+  done
+  pass "a vanished job stays red when the head run has a job that did not pass or ran no job"
+}
+
+test_failed_run_on_head_commit_stands() {
+  local c out rc
+  c=$(make_case gating-on-head)
+  write_stale_case "$c" failure schedule success
+  echo f48e92b4 > "$c/head"
+  jq 'map(if .databaseId == 2 then .headSha = "f48e92b4" else . end)' "$c/runs.json" > "$c/runs.new" && mv "$c/runs.new" "$c/runs.json"
+  printf '%s\n' '{"jobs":[{"name":"full","conclusion":"success"}]}' > "$c/jobs-2.json"
+  out=$(run_check "$c" demo); rc=$?
+  [ "$rc" -eq 1 ] || fail "gating on head: exit $rc, want 1 ($out)"
+  [ "$out" = "$STALE_RED" ] || fail "gating on head: got '$out'"
+  pass "a failed gating run on the branch head is never replaced"
 }
 
 test_head_unreadable() {
@@ -369,4 +409,7 @@ test_dispatch_head_run_clears_stale_red
 test_unproven_job_keeps_stale_red
 test_no_head_run_keeps_gating_verdict
 test_head_unreadable
+test_job_gone_from_green_head_run
+test_job_gone_but_head_run_unproven
+test_failed_run_on_head_commit_stands
 test_session_start_lists_base_branches
