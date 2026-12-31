@@ -1,0 +1,17 @@
+Target: 437be8b9ae787c6bdb265be1b579fbc7b56f573c
+
+Focused regression suite:
+$ bash tests/fm-base-green.test.sh
+PASS: all focused fm-base-green scenarios, including descendant recovery and unreadable compare behavior.
+
+Live product invocation (real bin/fm-base-green.sh -> real gh -> GitHub read-only API):
+$ FM_PROJECTS_OVERRIDE="$(dirname "$PWD")" bash bin/fm-base-green.sh "$(basename "$PWD")" main
+red main https://github.com/TastyTom13/firstmate/actions/runs/52859713177 (jobs unread)
+exit=1
+
+Adversarial disposable execution of the real product script (the external gh boundary was a synthetic fixture, so this is diagnostic evidence, not live validation):
+A failed gating run at f48e92b4 is followed by three newer successful full runs on unrelated commits x3, x2, x1, then a valid successful full run on descendant 2d54f643, with branch head h9 and compare f48e92b4...2d54f643=ahead, 2d54f643...h9=ahead.
+Observed:
+red main https://x/1 (unit)
+exit=1
+Expected by the accepted intent: green, because the valid proving full run remains in branch history after the merge.

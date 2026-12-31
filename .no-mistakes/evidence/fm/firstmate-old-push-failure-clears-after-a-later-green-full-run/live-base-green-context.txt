@@ -1,0 +1,7 @@
+Live read-only validation against GitHub TastyTom13/firstmate using the real bin/fm-base-green.sh and a disposable local clone:
+
+$ FM_HOME=<disposable> bash bin/fm-base-green.sh firstmate main
+red main https://github.com/TastyTom13/firstmate/actions/runs/52859713177 (jobs unread)
+exit=1
+
+The real GitHub API reported no schedule or workflow_dispatch runs for workflow 346704238 on main, so this run did not contain the later full-run event required to prove recovery. No production run was started or mutated.

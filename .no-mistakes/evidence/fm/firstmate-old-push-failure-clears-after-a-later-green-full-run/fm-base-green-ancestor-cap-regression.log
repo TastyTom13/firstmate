@@ -1,0 +1,10 @@
+Live disposable execution of bin/fm-base-green.sh with synthetic forge data:
+- failed gating run 1 on f48, failed job unit
+- later successful ancestor run 2 on 2d54, with f48...2d54 and 2d54...h9 ahead
+- three newer successful schedule runs 4, 5, 6 prove unit but are unrelated to the branch history
+
+Observed:
+red dev https://x/1 (unit)
+exit=1
+
+Expected by the durable stale-red contract: green dev https://x/2, exit=0.
