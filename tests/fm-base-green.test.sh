@@ -477,19 +477,23 @@ test_unrelated_success_does_not_clear() {
   pass "a green run of another branch or workflow, or outside the branch history, clears nothing"
 }
 
-test_proving_run_survives_newer_unproven_runs() {
+test_proving_run_survives_newer_off_lineage_proving_runs() {
   local c out rc id
   c=$(make_case proving-run)
   write_ancestor_case "$c"
   edit_runs "$c" '. + [range(4) | {databaseId: (100 + .), createdAt: (("2026-11-" + ((27 + .) | tostring)) + "T00:00:00Z"), conclusion: "success",
       url: "https://x/\(.)", workflowName: "CI", workflowDatabaseId: 11, event: "schedule", headSha: "x\(.)"}]'
   for id in 100 101 102 103; do
-    printf '%s\n' '{"jobs":[{"name":"unit","conclusion":"failure"}]}' > "$c/jobs-$id.json"
+    printf '%s\n' '{"jobs":[{"name":"unit","conclusion":"success"},{"name":"e2e (chrome, 1)","conclusion":"success"}]}' > "$c/jobs-$id.json"
   done
+  printf '%s\n' 'f48e92b4...x0 ahead' 'x0...h9 ahead' \
+    'f48e92b4...x1 ahead' 'x1...h9 diverged' \
+    'f48e92b4...x2 ahead' 'x2...h9 diverged' \
+    'f48e92b4...x3 ahead' 'x3...h9 diverged' > "$c/compare"
   out=$(run_check "$c" demo); rc=$?
   [ "$rc" -eq 0 ] || fail "proving run: exit $rc, want 0 ($out)"
-  [ "$out" = "green dev https://github.com/o/r/actions/runs/2" ] || fail "proving run: got '$out'"
-  pass "a proving ancestor run survives newer successful runs that do not prove the failed jobs"
+  [ "$out" = "green dev https://x/0" ] || fail "proving run: got '$out'"
+  pass "a valid descendant run remains reachable after newer proving runs off the branch lineage"
 }
 
 test_compare_failure_and_bound() {
@@ -527,6 +531,6 @@ test_failed_run_on_head_commit_stands
 test_green_run_on_descendant_clears_stale_red
 test_failure_newer_than_the_green_run_reads_red
 test_unrelated_success_does_not_clear
-test_proving_run_survives_newer_unproven_runs
+test_proving_run_survives_newer_off_lineage_proving_runs
 test_compare_failure_and_bound
 test_session_start_lists_base_branches

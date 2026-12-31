@@ -33,9 +33,9 @@
 #     schedule or workflow_dispatch run there; or
 #   - on the failed commit or a descendant of it that is still in the branch's
 #     history (`gh api .../compare`), so a merge after that run does not bring
-#     the old red back. Only the newest ANCESTOR_LIMIT (3) successful runs that
-#     prove the failed jobs are tried. A later failed schedule or
-#     workflow_dispatch run does not cancel this.
+#     the old red back. Successful runs that prove the failed jobs are tried
+#     newest first. A later failed schedule or workflow_dispatch run does not
+#     cancel this.
 # Either way that run must have at least one successful job and no job that is
 # neither successful nor skipped, and every job that failed in the gating run
 # either succeeded in it or, by name, does not appear in it at all (the job was
@@ -60,7 +60,6 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 PROJECTS="${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}"
 RUN_LIMIT=${FM_BASE_GREEN_RUN_LIMIT:-50}
-ANCESTOR_LIMIT=3
 
 usage() {
   echo "usage: fm-base-green.sh <project> [<branch>]" >&2
@@ -169,15 +168,11 @@ replacing_pass_url() {  # <gating run JSON> <its failed job names JSON>
   candidates=$(printf '%s' "$list" | jq -rs --arg since "$since" '
     [ add[] | select(.conclusion == "success" and .createdAt > $since) ]
     | sort_by(.createdAt) | reverse | .[] | "\(.headSha) \(.databaseId) \(.url)"') || return 1
-  local proving=0
   while read -r run id url; do
-    if [ -n "$run" ] && run_proves "$id" "$2"; then
-      proving=$((proving + 1))
-      if contains "$sha" "$run" && contains "$run" "$head"; then
-        printf '%s\n' "$url"
-        return 0
-      fi
-      [ "$proving" -ge "$ANCESTOR_LIMIT" ] && break
+    if [ -n "$run" ] && run_proves "$id" "$2" \
+      && contains "$sha" "$run" && contains "$run" "$head"; then
+      printf '%s\n' "$url"
+      return 0
     fi
   done <<< "$candidates"
   return 1
