@@ -24,15 +24,24 @@
 # cancelled, neutral, stale), then take the newest remaining run of each
 # workflow.
 #
-# Staleness: one case lets a schedule or workflow_dispatch run count. A workflow's failed gating run
-# is replaced by a successful run only when all of these hold: its head commit is
-# not the branch head (`gh api .../branches`); the same workflow's newest
-# meaningful completed schedule or workflow_dispatch run on the branch head is newer and succeeded;
-# that run has at least one successful job and no job that is neither successful
-# nor skipped; and every job that failed in the gating run either succeeded in it
-# or, by name, does not appear in it at all (the job was renamed or removed).
-# Otherwise, including when any of this cannot be read, the failed gating run
-# stands. A successful gating run is never replaced.
+# Staleness: two cases let a schedule or workflow_dispatch run count. A
+# successful gating run is never replaced, and neither is a failed one whose head
+# commit is the branch head (`gh api .../branches`). Otherwise a workflow's
+# failed gating run is replaced by a successful schedule or workflow_dispatch run
+# of the same workflow on the same branch that was created after it, either:
+#   - on the branch head, when it is the workflow's newest meaningful completed
+#     schedule or workflow_dispatch run there; or
+#   - on the failed commit or a descendant of it that is still in the branch's
+#     history (`gh api .../compare`), so a merge after that run does not bring
+#     the old red back. Successful runs that prove the failed jobs are tried
+#     newest first. A later failed schedule or workflow_dispatch run does not
+#     cancel this.
+# Either way that run must have at least one successful job and no job that is
+# neither successful nor skipped, and every job that failed in the gating run
+# either succeeded in it or, by name, does not appear in it at all (the job was
+# renamed or removed). A push or pull_request run that failed after it is itself
+# the newest gating run, so it reads red. When any of this cannot be read, the
+# failed gating run stands.
 #
 # Red when any workflow's failed run (failure, timed_out, startup_failure, or
 # action_required) was not replaced; green when every workflow's run succeeded or
@@ -108,28 +117,65 @@ gating=$(printf '%s' "$runs" | jq -cs "$NEWEST" 2>"$err") \
 FAILED_JOBS='[ .jobs[] | select(.conclusion as $c
   | ["failure","timed_out","startup_failure","action_required"] | index($c)) | .name ]'
 
-# Prints the URL of the head schedule or workflow_dispatch run that replaces a failed gating run.
-head_pass_url() {  # <gating run JSON> <its failed job names JSON>
-  local head stale list run jobs
-  [ "$2" != '[]' ] || return 1
-  head=$(gh_in_clone api "repos/{owner}/{repo}/branches/$BRANCH" --jq .commit.sha 2>"$err") && [ -n "$head" ] || return 1
-  stale=$(printf '%s' "$1" | jq -r --arg head "$head" \
-    'select(.headSha != $head) | "\(.workflowDatabaseId) \(.createdAt)"') && [ -n "$stale" ] || return 1
-  list=
-  for event in schedule workflow_dispatch; do
-    part=$(gh_in_clone run list --branch "$BRANCH" --workflow "${stale%% *}" --event "$event" --commit "$head" \
-      --status completed --limit "$RUN_LIMIT" --json "$FIELDS" 2>"$err") || return 1
-    list="$list$part"
-  done
-  run=$(printf '%s' "$list" | jq -rs --arg since "${stale#* }" "($NEWEST)"' | .[]
-    | select(.conclusion == "success" and .createdAt > $since) | "\(.databaseId) \(.url)"') && [ -n "$run" ] || return 1
-  jobs=$(gh_in_clone run view "${run%% *}" --json jobs 2>"$err") || return 1
+# True when the run proves every job that failed in the gating run.
+run_proves() {  # <run id> <failed job names JSON>
+  local jobs
+  jobs=$(gh_in_clone run view "$1" --json jobs 2>"$err") || return 1
   printf '%s' "$jobs" | jq -es --argjson failed "$2" '.[0].jobs as $jobs
     | any($jobs[]; .conclusion == "success")
       and all($jobs[]; .conclusion == "success" or .conclusion == "skipped")
       and all($failed[]; . as $name
-        | all($jobs[] | select(.name == $name); .conclusion == "success"))' >/dev/null 2>&1 || return 1
-  printf '%s\n' "${run#* }"
+        | all($jobs[] | select(.name == $name); .conclusion == "success"))' >/dev/null 2>&1
+}
+
+# True when <commit> is <base> or a descendant of it.
+contains() {  # <base> <commit>
+  local status
+  [ "$1" != "$2" ] || return 0
+  status=$(gh_in_clone api "repos/{owner}/{repo}/compare/$1...$2?per_page=1" --jq .status 2>"$err") || return 1
+  [ "$status" = ahead ]
+}
+
+# Lists a workflow's schedule and workflow_dispatch runs on the branch.
+full_runs() {  # <workflow id> <gh run list filters>...
+  local event part workflow=$1
+  shift
+  for event in schedule workflow_dispatch; do
+    part=$(gh_in_clone run list --branch "$BRANCH" --workflow "$workflow" --event "$event" "$@" \
+      --limit "$RUN_LIMIT" --json "$FIELDS" 2>"$err") || return 1
+    printf '%s' "$part"
+  done
+}
+
+# Prints the URL of the schedule or workflow_dispatch run that replaces a failed gating run.
+replacing_pass_url() {  # <gating run JSON> <its failed job names JSON>
+  local head stale workflow sha since list run id url candidates
+  [ "$2" != '[]' ] || return 1
+  head=$(gh_in_clone api "repos/{owner}/{repo}/branches/$BRANCH" --jq .commit.sha 2>"$err") && [ -n "$head" ] || return 1
+  stale=$(printf '%s' "$1" | jq -r --arg head "$head" \
+    'select(.headSha != $head) | "\(.workflowDatabaseId) \(.headSha) \(.createdAt)"') && [ -n "$stale" ] || return 1
+  read -r workflow sha since <<< "$stale"
+
+  list=$(full_runs "$workflow" --commit "$head" --status completed) || return 1
+  run=$(printf '%s' "$list" | jq -rs --arg since "$since" "($NEWEST)"' | .[]
+    | select(.conclusion == "success" and .createdAt > $since) | "\(.databaseId) \(.url)"') || return 1
+  if [ -n "$run" ] && run_proves "${run%% *}" "$2"; then
+    printf '%s\n' "${run#* }"
+    return 0
+  fi
+
+  list=$(full_runs "$workflow" --status success) || return 1
+  candidates=$(printf '%s' "$list" | jq -rs --arg since "$since" '
+    [ add[] | select(.conclusion == "success" and .createdAt > $since) ]
+    | sort_by(.createdAt) | reverse | .[] | "\(.headSha) \(.databaseId) \(.url)"') || return 1
+  while read -r run id url; do
+    if [ -n "$run" ] && run_proves "$id" "$2" \
+      && contains "$sha" "$run" && contains "$run" "$head"; then
+      printf '%s\n' "$url"
+      return 0
+    fi
+  done <<< "$candidates"
+  return 1
 }
 
 green_url=
@@ -141,7 +187,7 @@ while IFS= read -r run; do
     *)
       failed=$(gh_in_clone run view "$id" --json jobs 2>"$err" | jq -c "$FAILED_JOBS" 2>/dev/null) && [ -n "$failed" ] \
         || failed='[]'
-      if pass_url=$(head_pass_url "$run" "$failed"); then
+      if pass_url=$(replacing_pass_url "$run" "$failed"); then
         url=$pass_url
       else
         names=$(printf '%s' "$failed" | jq -r 'join(", ")')

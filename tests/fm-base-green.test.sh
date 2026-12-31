@@ -26,6 +26,7 @@ make_case() {
 
 # write_run_list <case_dir> installs the fake `gh run list` backend: it serves
 # the runs file given as its first argument the way the forge does, filtering by
+# --branch (runs with no headBranch are on every branch), --status success,
 # --event, --commit and --workflow and applying --limit after those filters,
 # newest first.
 write_run_list() {
@@ -37,8 +38,12 @@ event=
 commit=
 workflow=
 limit=30
+branch=
+status=
 while [ $# -gt 0 ]; do
   case "$1" in
+    --branch) branch=$2; shift ;;
+    --status) status=$2; shift ;;
     --event) event=$2; shift ;;
     --commit) commit=$2; shift ;;
     --workflow) workflow=$2; shift ;;
@@ -47,21 +52,32 @@ while [ $# -gt 0 ]; do
   shift
 done
 jq -c --arg event "$event" --arg commit "$commit" --arg workflow "$workflow" --argjson limit "$limit" \
-  '[.[] | select($event == "" or .event == $event) | select($commit == "" or .headSha == $commit)
+  --arg branch "$branch" --arg status "$status" \
+  '[.[] | select((.headBranch // $branch) == $branch) | select($status != "success" or .conclusion == "success")
+     | select($event == "" or .event == $event) | select($commit == "" or .headSha == $commit)
      | select($workflow == "" or (.workflowDatabaseId | tostring) == $workflow)]
    | sort_by(.createdAt) | reverse | .[:$limit]' "$file"
 EOF
 }
 
 # write_gh <case_dir> installs a fake gh that answers `run list` from
-# runs.json, `run view <id>` from jobs-<id>.json, and the branch-head `api`
-# read from the head file (default h0), and records its argv.
+# runs.json, `run view <id>` from jobs-<id>.json, the branch-head `api`
+# read from the head file (default h0), and the compare `api` from the
+# "<base>...<head> <status>" lines of the compare file (default diverged), and
+# records its argv.
 write_gh() {
   write_run_list "$1"
   cat > "$1/fakebin/gh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$1/gh.argv"
-if [ "\$1" = api ]; then cat "$1/head" 2>/dev/null || echo h0; exit 0; fi
+if [ "\$1" = api ]; then
+  case "\$2" in
+    */compare/*) range=\${2##*/compare/}; range=\${range%%\\?*}
+      awk -v r="\$range" '\$1 == r { s = \$2 } END { print s ? s : "diverged" }' "$1/compare" 2>/dev/null || echo diverged ;;
+    *) cat "$1/head" 2>/dev/null || echo h0 ;;
+  esac
+  exit 0
+fi
 case "\$1 \$2" in
   'run list') shift 2; bash "$1/run-list.sh" "$1/runs.json" "\$@" ;;
   'run view') cat "$1/jobs-\$3.json" ;;
@@ -334,7 +350,7 @@ test_no_head_run_keeps_gating_verdict() {
   out=$(run_check "$c" demo); rc=$?
   [ "$rc" -eq 1 ] || fail "no head run: exit $rc, want 1 ($out)"
   [ "$out" = "$STALE_RED" ] || fail "no head run: got '$out'"
-  pass "with no run on the branch head, the newest gating run keeps the verdict; a green run on another commit cannot override it"
+  pass "with no run on the branch head, a green run outside the failed commit's history cannot override it"
 }
 
 test_job_gone_from_green_head_run() {
@@ -395,6 +411,106 @@ EOF
   pass "an unreadable branch head leaves a red gating run standing, never green"
 }
 
+# write_ancestor_case <case_dir> is the stale case after one more merge: the
+# green scheduled run sits on a commit between the failed one and the head h9.
+write_ancestor_case() {
+  write_stale_case "$1" failure schedule success
+  echo h9 > "$1/head"
+  printf '%s\n' 'f48e92b4...2d54f643 ahead' '2d54f643...h9 ahead' > "$1/compare"
+}
+
+assert_stale_red() {  # <case_dir> <label>
+  local out rc
+  out=$(run_check "$1" demo); rc=$?
+  [ "$rc" -eq 1 ] || fail "$2: exit $rc, want 1 ($out)"
+  [ "$out" = "$STALE_RED" ] || fail "$2: got '$out'"
+}
+
+edit_runs() {  # <case_dir> <jq filter>
+  jq "$2" "$1/runs.json" > "$1/runs.new" && mv "$1/runs.new" "$1/runs.json"
+}
+
+test_green_run_on_descendant_clears_stale_red() {
+  local c out rc
+  c=$(make_case ancestor)
+  write_ancestor_case "$c"
+  out=$(run_check "$c" demo); rc=$?
+  [ "$rc" -eq 0 ] || fail "ancestor: exit $rc, want 0 ($out)"
+  [ "$out" = "green dev https://github.com/o/r/actions/runs/2" ] || fail "ancestor: got '$out'"
+
+  edit_runs "$c" 'map(if .databaseId == 2 then .headSha = "f48e92b4" else . end)'
+  echo 'f48e92b4...h9 ahead' > "$c/compare"
+  out=$(run_check "$c" demo); rc=$?
+  [ "$rc" -eq 0 ] || fail "same commit: exit $rc, want 0 ($out)"
+  pass "a green scheduled run on a descendant of the failed commit still clears it after the head moves"
+}
+
+test_failure_newer_than_the_green_run_reads_red() {
+  local c out rc
+  c=$(make_case ancestor-newer)
+  write_ancestor_case "$c"
+  edit_runs "$c" '. + [{databaseId: 3, createdAt: "2026-11-27T00:00:00Z", conclusion: "failure", url: "https://github.com/o/r/actions/runs/3",
+      workflowName: "CI", workflowDatabaseId: 11, event: "push", headSha: "m5"}]'
+  printf '%s\n' '{"jobs":[{"name":"unit","conclusion":"failure"}]}' > "$c/jobs-3.json"
+  printf '%s\n' 'm5...2d54f643 ahead' >> "$c/compare"
+  out=$(run_check "$c" demo); rc=$?
+  [ "$rc" -eq 1 ] || fail "newer failure: exit $rc, want 1 ($out)"
+  [ "$out" = "red dev https://github.com/o/r/actions/runs/3 (unit)" ] || fail "newer failure: got '$out'"
+  pass "a push run that failed after the green run reads red"
+}
+
+test_unrelated_success_does_not_clear() {
+  local c compare
+  c=$(make_case unrelated)
+  write_ancestor_case "$c"
+  cp "$c/runs.json" "$c/runs.ok"
+  edit_runs "$c" 'map(if .databaseId == 2 then .headBranch = "other" else . end)'
+  assert_stale_red "$c" "other branch"
+  cp "$c/runs.ok" "$c/runs.json"
+  edit_runs "$c" 'map(if .databaseId == 2 then .workflowDatabaseId = 22 | .workflowName = "Ping" else . end)'
+  assert_stale_red "$c" "other workflow"
+  cp "$c/runs.ok" "$c/runs.json"
+  for compare in '2d54f643...h9 ahead' 'f48e92b4...2d54f643 ahead' ''; do
+    printf '%s\n' "$compare" > "$c/compare"
+    assert_stale_red "$c" "history '$compare'"
+  done
+  pass "a green run of another branch or workflow, or outside the branch history, clears nothing"
+}
+
+test_proving_run_survives_newer_off_lineage_proving_runs() {
+  local c out rc id
+  c=$(make_case proving-run)
+  write_ancestor_case "$c"
+  edit_runs "$c" '. + [range(4) | {databaseId: (100 + .), createdAt: (("2026-11-" + ((27 + .) | tostring)) + "T00:00:00Z"), conclusion: "success",
+      url: "https://x/\(.)", workflowName: "CI", workflowDatabaseId: 11, event: "schedule", headSha: "x\(.)"}]'
+  for id in 100 101 102 103; do
+    printf '%s\n' '{"jobs":[{"name":"unit","conclusion":"success"},{"name":"e2e (chrome, 1)","conclusion":"success"}]}' > "$c/jobs-$id.json"
+  done
+  printf '%s\n' 'f48e92b4...x0 ahead' 'x0...h9 ahead' \
+    'f48e92b4...x1 ahead' 'x1...h9 diverged' \
+    'f48e92b4...x2 ahead' 'x2...h9 diverged' \
+    'f48e92b4...x3 ahead' 'x3...h9 diverged' > "$c/compare"
+  out=$(run_check "$c" demo); rc=$?
+  [ "$rc" -eq 0 ] || fail "proving run: exit $rc, want 0 ($out)"
+  [ "$out" = "green dev https://x/0" ] || fail "proving run: got '$out'"
+  pass "a valid descendant run remains reachable after newer proving runs off the branch lineage"
+}
+
+test_compare_failure_and_bound() {
+  local c
+  c=$(make_case compare-bound)
+  write_ancestor_case "$c"
+  mv "$c/fakebin/gh" "$c/gh-ok"
+  cat > "$c/fakebin/gh" <<EOF
+#!/usr/bin/env bash
+case "\$2" in */compare/*) echo 'HTTP 500' >&2; exit 1 ;; esac
+exec "$c/gh-ok" "\$@"
+EOF
+  chmod +x "$c/fakebin/gh"
+  assert_stale_red "$c" "compare unreadable"
+  pass "ancestry checks are bounded, and an unreadable compare leaves the red standing"
+}
+
 test_green
 test_red
 test_only_gating_events_decide
@@ -412,4 +528,9 @@ test_head_unreadable
 test_job_gone_from_green_head_run
 test_job_gone_but_head_run_unproven
 test_failed_run_on_head_commit_stands
+test_green_run_on_descendant_clears_stale_red
+test_failure_newer_than_the_green_run_reads_red
+test_unrelated_success_does_not_clear
+test_proving_run_survives_newer_off_lineage_proving_runs
+test_compare_failure_and_bound
 test_session_start_lists_base_branches
