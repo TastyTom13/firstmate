@@ -1102,6 +1102,43 @@ test_teardown_files_follow_ups_recorded_after_none() {
   pass "a follow-up recorded after --none is still kept"
 }
 
+test_side_bug_is_filed_mid_run_with_proof() {
+  local case_dir out rc inbox today n
+  case_dir=$(make_case followups-bug)
+  write_meta "$case_dir" no-mistakes ship
+  inbox="$case_dir/data/follow-ups-inbox.md"
+  today=$(date +%Y-%m-%d)
+  mkdir -p "$case_dir/data"
+  printf '%s' '- 2026-01-01 older-task (project): Older note' > "$inbox"
+  file_bug() {
+    FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
+      "$ROOT/bin/fm-followups.sh" task-x1 "$@" 2>&1
+  }
+
+  for n in missing empty blank; do
+    rc=0
+    case "$n" in
+      missing) out=$(file_bug --bug 'Date is wrong') || rc=$? ;;
+      empty) out=$(file_bug --bug 'Date is wrong' --proof '') || rc=$? ;;
+      blank) out=$(file_bug --bug 'Date is wrong' --proof '   ') || rc=$? ;;
+    esac
+    [ "$rc" -ne 0 ] || fail "a side bug with $n proof was accepted: $out"
+    assert_contains "$out" "--proof" "the $n proof refusal did not name --proof"
+    assert_no_grep 'Date is wrong' "$inbox" "a side bug with $n proof reached the inbox"
+  done
+
+  out=$(file_bug --bug 'Date is wrong' --proof $'$ date -d x\ninvalid date') \
+    || fail "filing a side bug failed: $out"
+  out=$(file_bug --bug 'Date is wrong' --proof $'$ date -d x\ninvalid date') \
+    || fail "filing the same side bug again failed: $out"
+  assert_exact_line "$inbox" '- 2026-01-01 older-task (project): Older note' "filing rewrote an older inbox line"
+  assert_exact_line "$inbox" "- $today task-x1 (project): Bug: Date is wrong [proof: \$ date -d x invalid date]" \
+    "the side bug line lost its date, task id, repo, title or proof"
+  [ "$(grep -c 'Date is wrong' "$inbox")" = 1 ] || fail "the same side bug was kept twice: $(cat "$inbox")"
+  assert_no_grep 'followups=' "$case_dir/state/task-x1.meta" "a side bug closed the end-of-job follow-ups duty"
+  pass "a worker files a side bug mid-run with its proof, and is refused without proof"
+}
+
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note() {
   local case_dir out real_tasks_axi gerrit_url=https://gerrit.example.com/c/project/+/12345
   case_dir=$(make_case tasks-axi-close-gerrit)
@@ -7319,6 +7356,7 @@ test_teardown_refreshes_the_owner_notes_index_and_survives_its_failure
 test_teardown_retry_never_files_a_follow_up_twice
 test_teardown_none_escape_recorded_in_meta
 test_teardown_files_follow_ups_recorded_after_none
+test_side_bug_is_filed_mid_run_with_proof
 test_local_only_truly_unpushed_refuses
 test_local_only_merged_to_local_main_allows
 test_local_only_landed_check_uses_recorded_base_branch

@@ -1873,6 +1873,31 @@ fm_lock_release() {
   rmdir "$lockdir" 2>/dev/null || true
 }
 
+# Append dated lines to the follow-ups inbox under its lock. An entry the inbox
+# already holds, whatever its date, is not written again. Shared by
+# bin/fm-followups.sh --bug and bin/fm-teardown.sh so the writers cannot collide.
+fm_followups_inbox_append() {  # <inbox> <entry>...
+  local inbox=$1 lock entry today new='' rc=0
+  shift
+  lock="${inbox%/*}/.follow-ups-inbox.lock"
+  fm_lock_acquire_wait "$lock" || return 1
+  today=$(date +%Y-%m-%d)
+  for entry in "$@"; do
+    if [ -f "$inbox" ] && sed 's/^- [0-9-]\{10\} //' "$inbox" | grep -Fxq -- "$entry"; then
+      continue
+    fi
+    new+="- $today $entry"$'\n'
+  done
+  if [ -n "$new" ]; then
+    if [ -f "$inbox" ] && [ -s "$inbox" ] && [ -n "$(tail -c 1 -- "$inbox")" ]; then
+      new=$'\n'$new
+    fi
+    printf '%s' "$new" >> "$inbox" || rc=1
+  fi
+  fm_lock_release "$lock" || true
+  return "$rc"
+}
+
 fm_meta_lock_path() {
   local meta=$1 dir base id
   dir=${meta%/*}

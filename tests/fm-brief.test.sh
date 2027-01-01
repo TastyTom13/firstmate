@@ -574,6 +574,8 @@ test_follow_ups_section_renders_for_ship_and_scout() {
     assert_grep "worth doing this month" "$brief" "$kind: brief does not limit notes to work worth doing this month"
     assert_grep "bin/fm-followups.sh' $id --none" "$brief" "$kind: brief does not name the --none escape"
     assert_grep "split it off, never shrink" "$brief" "$kind: brief does not carry the split-never-shrink rule"
+    assert_grep "bin/fm-followups.sh' $id --bug" "$brief" "$kind: brief does not give the side-bug command"
+    assert_grep "do not fix it" "$brief" "$kind: brief does not tell the worker to leave the side bug unfixed"
   done
   pass "fm-brief.sh: ship and scout briefs name the follow-ups record and its --none escape"
 }
