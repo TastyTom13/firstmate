@@ -1,0 +1,16 @@
+Target commit: 4a2333270e4fc9cfbfefb813f4e79b6f4e6c0c48
+Focused live regression: test_inbox_note_interrupts_signal_grace (5 repetitions)
+--- target run 1 ---
+ok - config/watch-fast-wake: inbox note interrupts crew settling
+--- target run 2 ---
+ok - config/watch-fast-wake: inbox note interrupts crew settling
+--- target run 3 ---
+ok - config/watch-fast-wake: inbox note interrupts crew settling
+--- target run 4 ---
+ok - config/watch-fast-wake: inbox note interrupts crew settling
+--- target run 5 ---
+ok - config/watch-fast-wake: inbox note interrupts crew settling
+Baseline commit: e4d28d3d832762204a8b6ae2742bc60ef36ceedf
+Focused live regression: same scenario
+not ok - inbox note took 1284ms during signal grace
+baseline exit=1
