@@ -1,0 +1,18 @@
+$ scenario: scaffold worker instruction
+# Follow-ups
+When you prove a bug that is not part of your job, file it at once, then carry on with your own job; do not fix it:
+`FM_STATE_OVERRIDE='/var/folders/08/gk0k1cz96snd794rnghc_98r0000gn/T//fm-side-bug-live.DInT1O/state' FM_DATA_OVERRIDE='/var/folders/08/gk0k1cz96snd794rnghc_98r0000gn/T//fm-side-bug-live.DInT1O/data' '{run-worktree}/bin/fm-followups.sh' side-bug-brief --bug '<short title>' --proof '<command you ran and the output line that shows the bug>'`
+It refuses a bug with no proof. A bug filed this way does not go in the list below.
+Work you found but did not do - a gap, a deferred piece, something wired later - is a follow-up: split it off, never shrink the task to hide it.
+Before your `done:` line, write at most 2 follow-ups, only work worth doing this month, as one short title per line in `/var/folders/08/gk0k1cz96snd794rnghc_98r0000gn/T//fm-side-bug-live.DInT1O/data/side-bug-brief/follow-ups.md`; cleanup keeps them in firstmate's follow-ups inbox, and firstmate picks which become tasks.
+When there is none worth doing this month, run `FM_STATE_OVERRIDE='/var/folders/08/gk0k1cz96snd794rnghc_98r0000gn/T//fm-side-bug-live.DInT1O/state' '{run-worktree}/bin/fm-followups.sh' side-bug-brief --none` instead.
+Cleanup refuses until one of the two exists; that file and these two commands are the only writes outside your worktree this section allows.
+
+
+$ scenario: proof guard and immediate filing
+error: a side bug needs a title and a proof: --bug <title> --proof <command and output line>
+guard_exit=2
+filed: side bug from task-x1 is in /var/folders/08/gk0k1cz96snd794rnghc_98r0000gn/T//fm-side-bug-live.DInT1O/data/follow-ups-inbox.md
+filed: side bug from task-x1 is in /var/folders/08/gk0k1cz96snd794rnghc_98r0000gn/T//fm-side-bug-live.DInT1O/data/follow-ups-inbox.md
+inbox:
+- 2027-01-01 task-x1 (sample-repo): Bug: Date is wrong [proof: check date invalid date]
