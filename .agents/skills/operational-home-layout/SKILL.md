@@ -117,7 +117,7 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   <id>/brief.md      per-task crewmate brief, or per-secondmate charter brief when kind=secondmate
   <id>/report.md     scout task deliverable, written by the crewmate; survives teardown
   <id>/follow-ups.md ship or scout follow-ups, one title per line, written by the crewmate; fm-teardown.sh appends them to the follow-ups inbox and keeps the file
-  follow-ups-inbox.md leftover notes from cleaned-up tasks, not backlog items; firstmate files one as a task only when it picks it, and removes a line it files or drops
+  follow-ups-inbox.md side bugs workers filed and leftover notes from cleaned-up tasks, not backlog items; firstmate files one as a task only when it picks it, and removes a line it files or drops
   owner-notes/<project>.md  the captain's verbatim words per project, appended from each task's owner-words files (captain-notes-*.md and the other patterns) at teardown, with older notes and dated data/captain.md entries swept in by `backfill`; bin/fm-owner-notes.sh owns it (see its header for `backfill`, `index` and `place`), and ship and scout briefs name it as required reading only while the project has no rules file
   owner-notes/<project>.rules.md  the short standing rules ship and scout briefs require instead of the history; bin/fm-brief.sh owns the size limit
   owner-notes/index.md  where each note went, rebuilt at teardown by bin/fm-owner-notes.sh index

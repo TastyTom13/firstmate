@@ -98,7 +98,8 @@
 # refusal has passed, and before the backlog close is recorded, teardown appends
 # each recorded title to data/follow-ups-inbox.md as
 #   - <YYYY-MM-DD> <task-id> (<repo>): <title>
-# and files no backlog item: a note becomes a task only when firstmate picks it,
+# A worker's mid-task side bugs are already there (bin/fm-followups.sh --bug).
+# Teardown files no backlog item: a note becomes a task only when firstmate picks it,
 # and firstmate removes a line from the inbox when it files or drops it. With
 # neither a non-empty record nor the escape it REFUSES and changes nothing, and
 # it refuses the same way when the inbox cannot be written. A blank line and a
@@ -2050,7 +2051,8 @@ follow_up_titles() {  # <record>
 # Where no automatic backlog applies, a missing record does not refuse.
 teardown_file_follow_ups() {
   local record="$DATA/$ID/follow-ups.md" inbox="$DATA/follow-ups-inbox.md"
-  local state titles total repo today title entry new=
+  local state titles total repo title
+  local entries=()
   state=$(fm_meta_get "$META" followups)
   [ "$state" != filed ] || return 0
   titles=
@@ -2064,27 +2066,14 @@ teardown_file_follow_ups() {
   fi
   total=$(printf '%s\n' "$titles" | wc -l | tr -d ' ')
   repo=$(basename "${PROJ:-$ID}")
-  today=$(date +%Y-%m-%d)
   while IFS= read -r title; do
-    entry="$ID ($repo): $title"
-    if [ -f "$inbox" ] && sed 's/^- [0-9-]\{10\} //' "$inbox" | grep -Fxq -- "$entry"; then
-      continue
-    fi
-    new+="- $today $entry"$'\n'
+    entries+=("$ID ($repo): $title")
   done <<EOF
 $titles
 EOF
-  if [ -n "$new" ]; then
-    if [ -f "$inbox" ] && [ -s "$inbox" ] && [ -n "$(tail -c 1 -- "$inbox")" ]; then
-      printf '\n' >> "$inbox" || {
-        echo "REFUSED: could not keep the follow-up notes from $record in $inbox; nothing was cleaned up." >&2
-        return 1
-      }
-    fi
-    if ! printf '%s' "$new" >> "$inbox"; then
-      echo "REFUSED: could not keep the follow-up notes from $record in $inbox; nothing was cleaned up." >&2
-      return 1
-    fi
+  if ! fm_followups_inbox_append "$inbox" "${entries[@]}"; then
+    echo "REFUSED: could not keep the follow-up notes from $record in $inbox; nothing was cleaned up." >&2
+    return 1
   fi
   if [ -s "$META" ] && [ -n "$(tail -c 1 -- "$META")" ]; then
     printf '\n' >> "$META" || return 1

@@ -70,6 +70,8 @@
 # as one line in data/<task-id>/follow-ups.md, at most 2 and only work worth
 # doing this month, or runs bin/fm-followups.sh <task-id> --none, and
 # bin/fm-teardown.sh keeps those lines in the follow-ups inbox or refuses.
+# The same section tells the worker to file a bug outside its job at once with
+# bin/fm-followups.sh <task-id> --bug, and not to fix it.
 # For ship tasks, --mode is REQUIRED and shapes the definition of done. Firstmate
 # resolves it per task at intake (AGENTS.md section 7); data/projects.md holds the
 # captain's standing posture as context, and this script never reads it:
@@ -953,12 +955,16 @@ WORKING_DISCIPLINE_SECTION=${WORKING_DISCIPLINE_SECTION%$'\n'}
 # until a record or the --none escape exists. Both paths are task-owned
 # exceptions to the worktree-only rule, like the status file.
 FOLLOWUPS_NONE="FM_STATE_OVERRIDE=$(shell_quote "$STATE") $(shell_quote "$FM_ROOT/bin/fm-followups.sh") $ID --none"
+SIDE_BUG_CMD="FM_STATE_OVERRIDE=$(shell_quote "$STATE") FM_DATA_OVERRIDE=$(shell_quote "$DATA") $(shell_quote "$FM_ROOT/bin/fm-followups.sh") $ID --bug '<short title>' --proof '<command you ran and the output line that shows the bug>'"
 IFS= read -r -d '' FOLLOWUPS_SECTION <<EOF || true
 # Follow-ups
+When you prove a bug that is not part of your job, file it at once, then carry on with your own job; do not fix it:
+\`$SIDE_BUG_CMD\`
+It refuses a bug with no proof. A bug filed this way does not go in the list below.
 Work you found but did not do - a gap, a deferred piece, something wired later - is a follow-up: split it off, never shrink the task to hide it.
 Before your \`done:\` line, write at most 2 follow-ups, only work worth doing this month, as one short title per line in \`$DATA/$ID/follow-ups.md\`; cleanup keeps them in firstmate's follow-ups inbox, and firstmate picks which become tasks.
 When there is none worth doing this month, run \`$FOLLOWUPS_NONE\` instead.
-Cleanup refuses until one of the two exists; that file and that command are the only writes outside your worktree this section allows.
+Cleanup refuses until one of the two exists; that file and these two commands are the only writes outside your worktree this section allows.
 EOF
 FOLLOWUPS_SECTION=${FOLLOWUPS_SECTION%$'\n'}
 
