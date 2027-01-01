@@ -83,7 +83,7 @@ test_inbox_note_wakes_fast_under_15s_poll() {
 }
 
 test_inbox_note_interrupts_signal_grace() {
-  local dir state cfg out t0 elapsed
+  local dir state cfg out tick real_sleep i
   dir=$(make_case inbox-during-grace)
   state="$dir/state"
   cfg="$dir/config"
@@ -92,20 +92,35 @@ test_inbox_note_interrupts_signal_grace() {
   : > "$cfg/watch-fast-wake"
   printf 'kind=ship\nharness=codex\nbackend=tmux\n' > "$state/cdx.meta"
 
+  # The grace loop also re-reads the wake queue after each 1s tick, so a time
+  # limit cannot tell a doorbell wake from a tick and races a busy host. Hold the
+  # tick open instead: then only the note's doorbell can move the watcher.
+  tick="$dir/grace-tick"
+  real_sleep=$(command -v sleep)
+  cat > "$dir/fakebin/sleep" <<SH
+#!/usr/bin/env bash
+[ "\$*" = 1 ] || exec "$real_sleep" "\$@"
+: > "$tick"
+exec "$real_sleep" 600
+SH
+  chmod +x "$dir/fakebin/sleep"
+
   start_fast_watcher "$dir" "$out" FM_SIGNAL_GRACE=8
   printf 'done [at=1700000000]: waiting for Codex notify\n' > "$state/cdx.status"
   "$DOORBELL" "$state" "$cfg"
-  sleep 0.5
+  i=0
+  while [ ! -e "$tick" ] && [ "$i" -lt 300 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -e "$tick" ] || { reap "$FAST_WATCH_PID"; fail "watcher never entered signal grace"; }
   kill -0 "$FAST_WATCH_PID" 2>/dev/null || fail "watcher exited before Codex notify or inbox note"
-  t0=$(now_ms)
   FM_HOME="$dir" FM_STATE_OVERRIDE="$state" "$INBOX" note "urgent during settle" >/dev/null \
     || fail "fm-inbox.sh note failed"
-  wait_for_exit "$FAST_WATCH_PID" 12 || fail "inbox note did not interrupt signal grace"
-  elapsed=$(($(now_ms) - t0))
-  [ "$elapsed" -lt 1000 ] || fail "inbox note took ${elapsed}ms during signal grace"
+  wait_for_exit "$FAST_WATCH_PID" 300 || fail "inbox note did not interrupt signal grace"
   assert_contains "$(cat "$out")" "check: rearm-resurface" "inbox wake was not delivered"
   assert_absent "$state/.seen-cdx_status" "inbox wake consumed the unsettled Codex status"
-  pass "config/watch-fast-wake: inbox note interrupts crew settling (${elapsed}ms)"
+  pass "config/watch-fast-wake: inbox note interrupts crew settling"
 }
 
 test_crew_completion_wakes_fast_under_30s_signal_grace() {
