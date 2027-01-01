@@ -198,10 +198,10 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-merge-authority-lib.sh` | Resolve merge authority at the gate, persist it against the accepted canonical PR, and identity-check its later poll consumption |
 | `fm-parent-channel-lib.sh` | Resolve a secondmate home's parent channel and append a captain-facing outcome line to it at most once |
 | `fm-promote.sh`          | Promote a scout task in place to a protected ship task with an explicit delivery mode, write the ship instructions carrying that mode's definition of done, and supersede the task's brief so a later relaunch cannot revive stale scout delivery text |
-| `fm-teardown.sh`         | Fail-closed teardown: return landed ship worktrees, require completed scout deliverables, keep a task's recorded follow-ups in the follow-ups inbox, collect the captain's notes into the project's owner notes, retire secondmate homes |
+| `fm-teardown.sh`         | Fail-closed teardown: return landed ship worktrees, require completed scout deliverables, keep recorded follow-ups and already-filed side bugs in the follow-ups inbox, collect the captain's notes into the project's owner notes, retire secondmate homes |
 | `fm-owner-notes.sh`      | Collect each task's owner-words files (the header lists the name patterns) into a durable per-project `data/owner-notes/<project>.md` (idempotent), print that path, and `backfill` older notes and dated `data/captain.md` entries, `index` where each note went, and `place` a note once it is a charter or brief line; the `bin/fm-owner-notes.sh` header holds the contract |
 | `fm-charter-line.sh`     | Check that a PR body carries exactly one `Charter boxes: <ids or none>` line, as every PR-raising ship brief asks |
-| `fm-followups.sh`        | File a live task's side bug with its proof, or record its explicit no-follow-ups escape so teardown can proceed |
+| `fm-followups.sh`        | File a live task's proven side bug immediately, or record its explicit no-follow-ups escape so teardown can proceed |
 | `fm-model-scorecard.sh`  | Tally completed work per model and effort from the backlog's own attribution notes, with best-effort fix-round and ask-user proxies |
 | `fm-harness.sh`          | Detect the running harness, resolve crew or secondmate harness, model, and effort, and validate the native-only `ultra` effort |
 | `fm-lock.sh`             | Per-home firstmate session lock                                                      |
