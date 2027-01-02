@@ -820,7 +820,7 @@ copy_half_returned() {  # <worktree>
 # directory, because the pool ends every process it finds in a returned copy and
 # Herdr closes a pane whose shell ends. A pane already gone needs no move. The
 # relaunch moves the shell into the copy it is given (bin/fm-spawn.sh).
-shell_leave_copy() {  # <target> <project>
+shell_leave_copy() {  # <target> <project> <copy>
   fm_run_timed 60 bash -c '
     . "$1/fm-backend.sh" && fm_backend_source herdr || exit 1
     case "$(fm_backend_agent_state herdr "$2")" in
@@ -829,13 +829,23 @@ shell_leave_copy() {  # <target> <project>
       *) exit 1 ;;
     esac
     want=$(CDPATH= cd -- "$3" && pwd -P) || exit 1
-    fm_backend_herdr_send_text_line "$2" "cd -- $4" || exit 1
+    copy=$(CDPATH= cd -- "$4" && pwd -P) || exit 1
+    seen=$(fm_backend_herdr_current_path "$2") || exit 1
+    seen=$(CDPATH= cd -- "$seen" 2>/dev/null && pwd -P) || exit 1
+    if [ "$seen" = "$want" ]; then
+      exit 0
+    fi
+    case "$seen" in
+      "$copy"|"$copy"/*) ;;
+      *) exit 1 ;;
+    esac
+    fm_backend_herdr_send_text_line "$2" "cd -- $5" || exit 1
     for _ in 1 2 3 4 5 6 7 8 9 10; do
       seen=$(fm_backend_herdr_current_path "$2")
       [ -z "$seen" ] || [ "$(CDPATH= cd -- "$seen" 2>/dev/null && pwd -P)" != "$want" ] || exit 0
       sleep 0.5
     done
-    exit 1' _ "$SCRIPT_DIR" "$1" "$2" "'${2//\'/\'\\\'\'}'" >/dev/null 2>&1
+    exit 1' _ "$SCRIPT_DIR" "$1" "$2" "$3" "'${2//\'/\'\\\'\'}'" >/dev/null 2>&1
 }
 
 # Removes the firstmate hook files the launch wrote into the copy, so they never
@@ -881,8 +891,6 @@ give_back_locked() {  # <id>
   branch=$(fm_meta_get "$meta" branch)
   [ -n "$branch" ] || branch=$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null) || { WHY="it is not on a branch"; return 1; }
   [ "$copy" = returning ] || copy_proof "$wt" "$branch" "$head" || return
-  shell_leave_copy "$(fm_backend_target_of_meta "$meta")" "$project" \
-    || { WHY="its agent is not proven stopped, or its shell did not leave the copy"; return 2; }
   # Every spawn and cleanup that takes or returns a slot of this project holds
   # this lock, so the slot cannot change hands between the checks and the return.
   if ! lock=$(project_slot_lock "$id") || ! fm_lock_acquire_wait_max "$lock" 60; then
@@ -900,6 +908,8 @@ give_back_locked() {  # <id>
     mine|absent) ;;
     *) WHY="the pool copy is claimed by ${FM_TREEHOUSE_SLOT_OWNER_ID:-an unreadable claim}"; return 1 ;;
   esac
+  shell_leave_copy "$(fm_backend_target_of_meta "$meta")" "$project" "$wt" \
+    || { WHY="its agent is not proven stopped, or its shell did not leave the copy"; return 2; }
   rc=0
   copy_proof "$wt" "$branch" "$head" || rc=$?
   [ "$rc" = 0 ] || { [ "$copy" = returning ] && copy_half_returned "$wt"; } || return "$rc"

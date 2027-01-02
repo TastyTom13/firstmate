@@ -1482,7 +1482,7 @@ test_copy_off_its_branch_or_not_the_lanes_own_is_kept() {
 }
 
 check_kept_copies() {  # <case>...
-  local w wt out case want
+  local w wt out case want pane_before
   for case in "$@"; do
     w=$(make_copy_world "copy-keep-$case"); wt=$(copy_of "$w" 3)
     rm "$w/config/park-return-copy"; park_world "$w"; : > "$w/config/park-return-copy"
@@ -1507,9 +1507,14 @@ check_kept_copies() {  # <case>...
         mv "$w/meta.new" "$w/state/lane.meta"; want='Herdr' ;;
       stuck-pane) : > "$w/pane.stuck"; want='not proven stopped' ;;
     esac
+    pane_before=$(cat "$w/pane.cwd")
     [ "$case" != foreign-lease ] || printf 'other\n' > "$w/holder.3"
     ! out=$(run_park "$w" give-back lane 2>&1) || fail "copy-keep-$case: give-back succeeded: $out"
     [ "$case" != foreign-lease ] || { [ "$(cat "$w/holder.3")" = other ] || fail "copy-keep-$case: the other lease was released"; printf 'lane\n' > "$w/holder.3"; }
+    case "$case" in
+      foreign-lease|reassigned)
+        [ "$(cat "$w/pane.cwd")" = "$pane_before" ] || fail "copy-keep-$case: the pane moved before ownership was rechecked" ;;
+    esac
     expect_copy_kept "$w" "copy-keep-$case" "$out" "$want"
     case "$case" in
       uncommitted) grep -qx more "$wt/work.txt" || fail "copy-keep-$case: the edit is gone" ;;
