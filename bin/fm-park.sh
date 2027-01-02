@@ -831,6 +831,7 @@ shell_leave_copy() {  # <target> <project> <copy>
     want=$(CDPATH= cd -- "$3" && pwd -P) || exit 1
     copy=$(CDPATH= cd -- "$4" && pwd -P) || exit 1
     seen=$(fm_backend_herdr_current_path "$2") || exit 1
+    [ -n "$seen" ] || exit 1
     seen=$(CDPATH= cd -- "$seen" 2>/dev/null && pwd -P) || exit 1
     if [ "$seen" = "$want" ]; then
       exit 0

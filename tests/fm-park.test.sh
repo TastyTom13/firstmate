@@ -1360,7 +1360,9 @@ make_copy_world() {  # <name>
 case "\${1:-} \${2:-}" in
   "session list") echo '{"sessions":[{"name":"default","running":true,"socket_path":"$w/herdr.sock"}]}' ;;
   "status --json") echo '{"server":{"running":true}}' ;;
-  "pane get") jq -nc --arg cwd "\$(cat "$w/pane.cwd")" '{result:{pane:{pane_id:"wG:pQ",tab_id:"wG:tQ",workspace_id:"wG",foreground_cwd:\$cwd}}}' ;;
+  "pane get")
+    [ ! -e "$w/pane.unreadable" ] || { jq -nc '{result:{pane:{pane_id:"wG:pQ",tab_id:"wG:tQ",workspace_id:"wG",foreground_cwd:""}}}'; exit; }
+    jq -nc --arg cwd "\$(cat "$w/pane.cwd")" '{result:{pane:{pane_id:"wG:pQ",tab_id:"wG:tQ",workspace_id:"wG",foreground_cwd:\$cwd}}}' ;;
   "pane run")
     [ ! -e "$w/pane.stuck" ] || exit 0
     ( eval "\$4" && pwd -P ) > "$w/pane.cwd.new" && mv "$w/pane.cwd.new" "$w/pane.cwd" ;;
@@ -1477,7 +1479,7 @@ test_copy_holding_anything_not_on_the_remote_is_kept() {
 }
 
 test_copy_off_its_branch_or_not_the_lanes_own_is_kept() {
-  check_kept_copies detached other-branch foreign-lease reassigned alive stuck-pane tmux
+  check_kept_copies detached other-branch foreign-lease reassigned unreadable alive stuck-pane tmux
   pass "a copy off its branch, leased to or claimed by another task, still in use, or on a backend that cannot leave it is kept"
 }
 
@@ -1501,6 +1503,7 @@ check_kept_copies() {  # <case>...
       other-branch) git -C "$wt" checkout -q -b side; want="not the task's branch" ;;
       foreign-lease) want='not leased to this task' ;;
       reassigned) printf 'task=other\nhome=/elsewhere\n' > "${wt%/repo}/.fm-slot-owner"; want='claimed by' ;;
+      unreadable) : > "$w/pane.unreadable"; want='not proven stopped' ;;
       alive) : > "$w/agent.alive"; want='not proven stopped' ;;
       tmux)
         sed -e 's/^window=.*/window=fm:fm-lane/' -e '/^backend=/d' -e '/^herdr_/d' "$w/state/lane.meta" > "$w/meta.new"
@@ -1509,7 +1512,11 @@ check_kept_copies() {  # <case>...
     esac
     pane_before=$(cat "$w/pane.cwd")
     [ "$case" != foreign-lease ] || printf 'other\n' > "$w/holder.3"
-    ! out=$(run_park "$w" give-back lane 2>&1) || fail "copy-keep-$case: give-back succeeded: $out"
+    if [ "$case" = unreadable ]; then
+      ! out=$(cd "$w/project" && run_park "$w" give-back lane 2>&1) || fail "copy-keep-$case: give-back succeeded: $out"
+    else
+      ! out=$(run_park "$w" give-back lane 2>&1) || fail "copy-keep-$case: give-back succeeded: $out"
+    fi
     [ "$case" != foreign-lease ] || { [ "$(cat "$w/holder.3")" = other ] || fail "copy-keep-$case: the other lease was released"; printf 'lane\n' > "$w/holder.3"; }
     case "$case" in
       foreign-lease|reassigned)
