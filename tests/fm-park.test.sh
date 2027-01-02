@@ -1328,6 +1328,305 @@ test_land_waits_for_an_action_under_way() {
   pass "a merge-time cleanup waits for a relaunch of the same lane that is under way"
 }
 
+# --- giving the working copy back (config/park-return-copy) -------------------
+
+# A make_world lane on a Herdr pane whose shell sits in the copy, a bare origin
+# holding its branch, and a treehouse that really leases, resets and returns
+# the world's two slots. Slot 3 holds the lane's copy; slot 4 is free.
+# Slot holders live in $w/holder.<slot>; $w/pool.full hides free slots.
+make_copy_world() {  # <name>
+  local w wt4
+  w=$(make_world "$1" "$GH_URL")
+  gh_fixture "$w/gh.1.json"
+  : > "$w/config/park-return-copy"
+  git init -q --bare "$w/origin.git"
+  git -C "$w/project" remote add origin "$w/origin.git"
+  git -C "$w/project" push -q origin main fm/lane
+  git -C "$w/project" fetch -q origin
+  wt4="$w/root/.treehouse/repo-1/4/repo"
+  mkdir -p "${wt4%/repo}"
+  git -C "$w/project" worktree add -q --detach "$wt4" main
+  printf '.claude/\n' >> "$w/project/.git/info/exclude"
+  sed -i.bak 's/^window=.*/window=default:wG:pQ/' "$w/state/lane.meta" && rm -f "$w/state/lane.meta.bak"
+  # The PR identity block stays last, as bin/fm-pr-lib.sh requires.
+  { grep -v '^pr=' "$w/state/lane.meta"
+    printf '%s\n' backend=herdr herdr_session=default herdr_workspace_id=wG herdr_tab_id=wG:tQ herdr_pane_id=wG:pQ
+    grep '^pr=' "$w/state/lane.meta"; } > "$w/meta.new"
+  mv "$w/meta.new" "$w/state/lane.meta"
+  printf 'lane\n' > "$w/holder.3"
+  printf '%s\n' "$(copy_of "$w" 3)" > "$w/pane.cwd"
+  cat > "$w/fakebin/herdr" <<SH
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "session list") echo '{"sessions":[{"name":"default","running":true,"socket_path":"$w/herdr.sock"}]}' ;;
+  "status --json") echo '{"server":{"running":true}}' ;;
+  "pane get")
+    [ ! -e "$w/pane.unreadable" ] || { jq -nc '{result:{pane:{pane_id:"wG:pQ",tab_id:"wG:tQ",workspace_id:"wG",foreground_cwd:""}}}'; exit; }
+    jq -nc --arg cwd "\$(cat "$w/pane.cwd")" '{result:{pane:{pane_id:"wG:pQ",tab_id:"wG:tQ",workspace_id:"wG",foreground_cwd:\$cwd}}}' ;;
+  "pane run")
+    [ ! -e "$w/pane.stuck" ] || exit 0
+    ( eval "\$4" && pwd -P ) > "$w/pane.cwd.new" && mv "$w/pane.cwd.new" "$w/pane.cwd" ;;
+  "agent get")
+    if [ -e "$w/agent.alive" ]; then echo '{"result":{"agent":{"agent":"claude","agent_status":"idle"}}}'
+    else echo '{"error":{"code":"agent_not_found"}}' >&2; exit 1; fi ;;
+  "pane process-info") echo '{"result":{"type":"pane_process_info","process_info":{"pane_id":"wG:pQ","shell_pid":'"\$\$"',"foreground_processes":[{"pid":'"\$\$"',"name":"claude","argv0":"claude","argv":["claude"],"cmdline":"claude"}]}}}' ;;
+  *) exit 0 ;;
+esac
+SH
+  cat > "$w/fakebin/treehouse" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$w/treehouse.log"
+pool="$w/root/.treehouse/repo-1"
+[ "\${1:-}" != --root ] || shift 2
+case "\${1:-}" in
+  status)
+    [ ! -e "$w/status.fail" ] || exit 1
+    for s in 3 4; do
+      h=\$(cat "$w/holder.\$s" 2>/dev/null); st=available; [ -z "\$h" ] || st=leased
+      jq -nc --arg p "\$(cd "\$pool/\$s/repo" && pwd -P)" --arg s "\$st" --arg h "\$h" '{path:\$p,status:\$s,lease_holder:\$h}'
+    done | jq -sc . ;;
+  get)
+    for s in 3 4; do
+      [ ! -e "$w/pool.full" ] && [ ! -s "$w/holder.\$s" ] || continue
+      git -C "\$pool/\$s/repo" checkout -q --detach origin/main
+      printf '%s\n' "\$4" > "$w/holder.\$s"
+      (cd "\$pool/\$s/repo" && pwd -P); exit 0
+    done
+    echo "all 2 worktrees are in use or dirty (max_trees = 2)" >&2; exit 1 ;;
+  return)
+    [ "\$2 \$3" = "--force --if-lease-holder" ] || exit 1
+    s=\$(basename "\$(dirname "\$5")")
+    [ "\$(cat "$w/holder.\$s" 2>/dev/null)" = "\$4" ] || { echo "lease precondition failed" >&2; exit 1; }
+    [ ! -e "$w/return.fail" ] || { echo "worktree still has live processes" >&2; exit 1; }
+    git -C "\$5" checkout -q --detach origin/main && git -C "\$5" clean -qfd
+    rm -f "$w/holder.\$s"
+    [ ! -e "$w/return.dies" ] || { rm -f "$w/return.dies"; kill -KILL \$PPID; } ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$w/fakebin/herdr" "$w/fakebin/treehouse"
+  printf '%s\n' "$w"
+}
+
+copy_of() {  # <world> <slot>
+  (cd "$1/root/.treehouse/repo-1/$2/repo" && pwd -P)
+}
+
+expect_copy_kept() {  # <world> <label> <park-output> <reason-substring>
+  local w=$1 label=$2 out=$3 want=$4
+  case "$out" in *"working copy kept: "*"$want"*) ;; *) fail "$label: output does not say why the copy was kept: $out" ;; esac
+  [ "$(cat "$w/holder.3" 2>/dev/null)" = lane ] || fail "$label: the lane's lease was released"
+  ! grep -q '^return ' "$w/treehouse.log" || fail "$label: a return was attempted: $(cat "$w/treehouse.log")"
+  [ "$(cd "$(fm_meta_get_test "$w" worktree)" && pwd -P)" = "$(copy_of "$w" 3)" ] || fail "$label: the task record lost its copy"
+  ! grep -q '^copy=' "$w/state/lane.review-park" || fail "$label: the park record claims a copy state: $(cat "$w/state/lane.review-park")"
+}
+
+test_parked_lane_gives_its_copy_back_and_resume_takes_one() {
+  local w head out wt
+  w=$(make_copy_world copy-roundtrip); head=$(cat "$w/head")
+  mkdir -p "$(copy_of "$w" 3)/.claude"
+  printf '{}\n' > "$(copy_of "$w" 3)/.claude/settings.local.json"
+  out=$(run_park "$w" park lane 2>&1) || fail "copy-roundtrip: park failed: $out"
+  case "$out" in *"working copy returned to the pool"*) ;; *) fail "copy-roundtrip: park did not report the return: $out" ;; esac
+  [ ! -e "$w/holder.3" ] || fail "copy-roundtrip: the slot is still leased to $(cat "$w/holder.3")"
+  [ ! -e "$(copy_of "$w" 3)/.claude/settings.local.json" ] || fail "copy-roundtrip: the lane's hook settings were left for the next task"
+  grep -qx 'copy=returned' "$w/state/lane.review-park" || fail "copy-roundtrip: record: $(cat "$w/state/lane.review-park")"
+  grep -qx 'branch=fm/lane' "$w/state/lane.review-park" || fail "copy-roundtrip: record lacks the branch"
+  grep -qx "head=$head" "$w/state/lane.review-park" || fail "copy-roundtrip: record lacks the head"
+  [ ! -e "$(fm_meta_get_test "$w" worktree)" ] || fail "copy-roundtrip: the task record still names a pool copy"
+  [ "$(tail -1 "$w/state/lane.meta")" = "pr=$GH_URL" ] || fail "copy-roundtrip: the PR identity block is no longer last"
+  [ "$(cat "$w/pane.cwd")" = "$(cd "$w/project" && pwd -P)" ] || fail "copy-roundtrip: the lane's shell still sits in the returned copy"
+  [ "$(git -C "$w/project" rev-parse fm/lane)" = "$head" ] || fail "copy-roundtrip: the local branch moved"
+  out=$(FM_HOME="$w" FM_STATE_OVERRIDE="$w/state" "$ROOT/bin/fm-crew-state.sh" lane 2>&1 | head -1)
+  case "$out" in "state: paused"*"parked on review"*) ;; *) fail "copy-roundtrip: crew state: $out" ;; esac
+  case "$(run_park "$w" list)" in *"working copy returned"*) ;; *) fail "copy-roundtrip: list: $(run_park "$w" list)" ;; esac
+
+  # Another task now holds the old slot, so the lane comes back in a new one.
+  printf 'other\n' > "$w/holder.3"
+  rm -f "$w/control.log"
+  out=$(run_park "$w" resume lane --trigger 'changes were requested' 2>&1) || fail "copy-roundtrip: resume failed: $out"
+  wt=$(fm_meta_get_test "$w" worktree)
+  [ "$(cd "$wt" && pwd -P)" = "$(copy_of "$w" 4)" ] || fail "copy-roundtrip: resume recorded $wt"
+  [ "$(cat "$w/holder.4")" = lane ] || fail "copy-roundtrip: the new slot is not leased to the lane"
+  grep -qx 'task=lane' "$w/root/.treehouse/repo-1/4/.fm-slot-owner" || fail "copy-roundtrip: the new slot is not claimed"
+  [ "$(git -C "$wt" symbolic-ref --short HEAD)" = fm/lane ] || fail "copy-roundtrip: the new copy is not on the branch"
+  [ "$(git -C "$wt" rev-parse HEAD)" = "$head" ] || fail "copy-roundtrip: the new copy is not at the parked commit"
+  head -1 "$w/control.log" | grep -q '^lane relaunch --note-file ' || fail "copy-roundtrip: no relaunch: $(cat "$w/control.log")"
+  grep -qF 'a new local copy' "$w/control.log" || fail "copy-roundtrip: the note does not say the copy is new"
+  [ ! -e "$w/state/lane.review-park" ] || fail "copy-roundtrip: the park record was kept"
+  [ "$(cat "$w/holder.3")" = other ] || fail "copy-roundtrip: the other task's slot was touched"
+  pass "a clean, pushed parked lane returns its copy, and resume leases one, checks out the same branch at the same commit, and relaunches"
+}
+
+test_copy_stays_without_the_opt_in() {
+  local w out
+  w=$(make_copy_world copy-off); rm "$w/config/park-return-copy"
+  out=$(run_park "$w" park lane 2>&1) || fail "copy-off: park failed: $out"
+  case "$out" in *"working copy"*) fail "copy-off: park mentioned the copy: $out" ;; esac
+  [ "$(cat "$w/holder.3")" = lane ] || fail "copy-off: the copy was returned without the opt-in"
+  ! grep -q '^copy=' "$w/state/lane.review-park" || fail "copy-off: the record carries a copy state without the opt-in"
+  ! out=$(run_park "$w" give-back lane 2>&1) || fail "copy-off: give-back ran without the opt-in"
+  case "$out" in *config/park-return-copy*) ;; *) fail "copy-off: give-back output: $out" ;; esac
+  [ "$(cat "$w/holder.3")" = lane ] || fail "copy-off: give-back returned the copy"
+  pass "without config/park-return-copy a parked lane keeps its copy and give-back refuses"
+}
+
+# Each case parks with the flag off, makes the copy hold something, then asks
+# for the copy back, so the refusal is give-back's own and not park's.
+test_copy_holding_anything_not_on_the_remote_is_kept() {
+  check_kept_copies uncommitted untracked unpushed remote-behind remote-gone remote-unreadable stash
+  pass "a copy with uncommitted, untracked, unpushed or stashed work, or not proven to be on the remote, is kept"
+}
+
+test_copy_off_its_branch_or_not_the_lanes_own_is_kept() {
+  check_kept_copies detached other-branch foreign-lease reassigned unreadable alive stuck-pane tmux
+  pass "a copy off its branch, leased to or claimed by another task, still in use, or on a backend that cannot leave it is kept"
+}
+
+check_kept_copies() {  # <case>...
+  local w wt out case want pane_before
+  for case in "$@"; do
+    w=$(make_copy_world "copy-keep-$case"); wt=$(copy_of "$w" 3)
+    rm "$w/config/park-return-copy"; park_world "$w"; : > "$w/config/park-return-copy"
+    case "$case" in
+      uncommitted) printf 'more\n' >> "$wt/work.txt"; want='uncommitted or untracked' ;;
+      untracked)
+        # A repository that hides untracked files from status must not hide them here.
+        git -C "$wt" config status.showUntrackedFiles no
+        printf 'note\n' > "$wt/note.txt"; want='uncommitted or untracked' ;;
+      unpushed) git -C "$wt" commit -q --allow-empty -m later; want='not at the parked commit' ;;
+      remote-behind) git -C "$w/origin.git" update-ref refs/heads/fm/lane main; want='the remote branch is at' ;;
+      remote-gone) git -C "$w/origin.git" update-ref -d refs/heads/fm/lane; want='the remote has no branch' ;;
+      remote-unreadable) mv "$w/origin.git" "$w/origin.away"; want='the remote branch could not be read' ;;
+      stash) printf 'more\n' >> "$wt/work.txt"; git -C "$wt" stash -q; want='a stash' ;;
+      detached) git -C "$wt" checkout -q --detach; want='not on a branch' ;;
+      other-branch) git -C "$wt" checkout -q -b side; want="not the task's branch" ;;
+      foreign-lease) want='not leased to this task' ;;
+      reassigned) printf 'task=other\nhome=/elsewhere\n' > "${wt%/repo}/.fm-slot-owner"; want='claimed by' ;;
+      unreadable) : > "$w/pane.unreadable"; want='not proven stopped' ;;
+      alive) : > "$w/agent.alive"; want='not proven stopped' ;;
+      tmux)
+        sed -e 's/^window=.*/window=fm:fm-lane/' -e '/^backend=/d' -e '/^herdr_/d' "$w/state/lane.meta" > "$w/meta.new"
+        mv "$w/meta.new" "$w/state/lane.meta"; want='Herdr' ;;
+      stuck-pane) : > "$w/pane.stuck"; want='not proven stopped' ;;
+    esac
+    pane_before=$(cat "$w/pane.cwd")
+    [ "$case" != foreign-lease ] || printf 'other\n' > "$w/holder.3"
+    if [ "$case" = unreadable ]; then
+      ! out=$(cd "$w/project" && run_park "$w" give-back lane 2>&1) || fail "copy-keep-$case: give-back succeeded: $out"
+    else
+      ! out=$(run_park "$w" give-back lane 2>&1) || fail "copy-keep-$case: give-back succeeded: $out"
+    fi
+    [ "$case" != foreign-lease ] || { [ "$(cat "$w/holder.3")" = other ] || fail "copy-keep-$case: the other lease was released"; printf 'lane\n' > "$w/holder.3"; }
+    case "$case" in
+      foreign-lease|reassigned)
+        [ "$(cat "$w/pane.cwd")" = "$pane_before" ] || fail "copy-keep-$case: the pane moved before ownership was rechecked" ;;
+    esac
+    expect_copy_kept "$w" "copy-keep-$case" "$out" "$want"
+    case "$case" in
+      uncommitted) grep -qx more "$wt/work.txt" || fail "copy-keep-$case: the edit is gone" ;;
+      untracked) [ -e "$wt/note.txt" ] || fail "copy-keep-$case: the file is gone" ;;
+    esac
+  done
+}
+
+test_another_lanes_stash_does_not_hold_the_copy() {
+  local w out
+  w=$(make_copy_world copy-foreign-stash)
+  printf 'x\n' > "$w/project/x"; git -C "$w/project" add x; git -C "$w/project" stash -q
+  out=$(run_park "$w" park lane 2>&1) || fail "copy-foreign-stash: park failed: $out"
+  grep -qx 'copy=returned' "$w/state/lane.review-park" || fail "copy-foreign-stash: the copy was kept: $out"
+  [ -n "$(git -C "$w/project" stash list)" ] || fail "copy-foreign-stash: the stash is gone"
+  pass "a stash another branch made in the shared repository neither holds the copy nor is lost"
+}
+
+test_resume_without_a_free_copy_keeps_the_lane_parked() {
+  local w out
+  w=$(make_copy_world copy-none-free); park_world "$w"
+  : > "$w/pool.full"
+  gh_fixture "$w/gh.1.json" 'rollup="FAILURE"'
+  out=$(tick_and_report "$w" copy-none-free)
+  case "$out" in "waiting lane: PR $GH_URL"*"no working copy"*"in use or dirty"*) ;; *) fail "copy-none-free: $out" ;; esac
+  [ ! -e "$w/control.log" ] || fail "copy-none-free: a relaunch was tried"
+  grep -qx 'copy=returned' "$w/state/lane.review-park" || fail "copy-none-free: the lane is not parked as before"
+  ! grep -q '^resume_error=' "$w/state/lane.review-park" || fail "copy-none-free: the wait was recorded as a failure"
+  ! grep -q 'relaunched from review park' "$w/state/lane.status" || fail "copy-none-free: the status log claims a relaunch"
+  # The next tick tries again and stays silent; then a copy frees up.
+  : > "$w/treehouse.log"
+  out=$(run_park "$w" tick 2>&1); [ -z "$out" ] || fail "copy-none-free: $out"
+  for _ in $(seq 1 100); do ! grep -q ' get \|^get ' "$w/treehouse.log" || break; sleep 0.1; done
+  for _ in $(seq 1 100); do [ -d "$w/state/.review-park-lane.lock" ] || [ -L "$w/state/.review-park-lane.lock" ] || break; sleep 0.1; done
+  ! compgen -G "$w/state/.review-park-report-*" >/dev/null || fail "copy-none-free: the repeated wait was reported again"
+  rm "$w/pool.full"
+  out=$(tick_and_report "$w" copy-freed)
+  case "$out" in "relaunched lane: "*) ;; *) fail "copy-freed: $out" ;; esac
+  pass "resume with no free copy says so once, keeps the lane parked, retries, and relaunches when a copy frees"
+}
+
+test_resume_refuses_a_branch_that_moved_and_releases_the_new_copy() {
+  local w out
+  w=$(make_copy_world copy-branch-moved); park_world "$w"
+  git -C "$w/project" update-ref refs/heads/fm/lane main
+  ! out=$(run_park "$w" resume lane --trigger 'changes were requested' 2>&1) || fail "copy-branch-moved: resume succeeded"
+  case "$out" in "relaunch-failed lane: "*"local branch fm/lane"*) ;; *) fail "copy-branch-moved: $out" ;; esac
+  [ ! -e "$w/control.log" ] || fail "copy-branch-moved: the worker was relaunched"
+  [ ! -e "$w/holder.3" ] && [ ! -e "$w/holder.4" ] || fail "copy-branch-moved: the unused copy stays leased"
+  grep -qx 'copy=returned' "$w/state/lane.review-park" || fail "copy-branch-moved: record: $(cat "$w/state/lane.review-park")"
+  grep -q '^resume_error=' "$w/state/lane.review-park" || fail "copy-branch-moved: the failure is not recorded"
+  pass "resume never moves a local branch that holds another commit, releases the copy it took, and keeps the lane parked"
+}
+
+test_interrupted_or_failed_return_is_finished_by_the_tick() {
+  local w out
+  # Killed between the pool taking the copy and the record: another task has it.
+  w=$(make_copy_world copy-killed); : > "$w/return.dies"
+  run_park "$w" park lane >/dev/null 2>&1 || true
+  grep -qx 'copy=returning' "$w/state/lane.review-park" || fail "copy-killed: record: $(cat "$w/state/lane.review-park")"
+  printf 'other\n' > "$w/holder.3"; : > "$w/treehouse.log"
+  out=$(tick_and_report "$w" copy-killed)
+  case "$out" in "returned lane: "*) ;; *) fail "copy-killed: $out" ;; esac
+  ! grep -q '^return ' "$w/treehouse.log" && [ "$(cat "$w/holder.3")" = other ] || fail "copy-killed: the other task's copy was returned"
+  grep -qx 'copy=returned' "$w/state/lane.review-park" || fail "copy-killed: the return was not recorded"
+
+  # The park itself was killed during the stop: settled first, then returned.
+  w=$(make_copy_world copy-park-killed)
+  kill_park_during_stop "$w"
+  out=$(tick_and_report "$w" copy-park-killed)
+  case "$out" in "returned lane: "*) ;; *) fail "copy-park-killed: $out" ;; esac
+  [ ! -e "$w/holder.3" ] || fail "copy-park-killed: the copy is still leased"
+
+  # A slot lock another action holds delays the return and is never released.
+  w=$(make_copy_world copy-slot-busy)
+  rm "$w/config/park-return-copy"; park_world "$w"; : > "$w/config/park-return-copy"
+  mkdir "$w/state/.control-lane.lock"; printf '%s\n' "$$" > "$w/state/.control-lane.lock/pid"
+  ! out=$(run_park "$w" give-back lane 2>&1) || fail "copy-slot-busy: give-back ran beside another lifecycle action"
+  [ "$(cat "$w/state/.control-lane.lock/pid" 2>/dev/null)" = "$$" ] || fail "copy-slot-busy: the other action's lock was released"
+  [ "$(cat "$w/holder.3")" = lane ] || fail "copy-slot-busy: the copy was returned"
+
+  # Refused by the pool: the lane stays parked with its copy until a retry.
+  w=$(make_copy_world copy-return-fails); : > "$w/return.fail"
+  out=$(run_park "$w" park lane 2>&1) || fail "copy-return-fails: park failed: $out"
+  case "$out" in *"working copy kept: "*"still has live processes"*) ;; *) fail "copy-return-fails: $out" ;; esac
+  rm "$w/return.fail"
+  out=$(tick_and_report "$w" copy-return-fails)
+  case "$out" in "returned lane: "*) ;; *) fail "copy-return-fails: $out" ;; esac
+  [ ! -e "$w/holder.3" ] || fail "copy-return-fails: the retry did not return the copy"
+  pass "a return cut short or refused by the pool is finished by the next tick without touching a copy another task took"
+}
+
+test_give_back_all_moves_lanes_parked_before_the_opt_in() {
+  local w out
+  w=$(make_copy_world copy-move-over); rm "$w/config/park-return-copy"; park_world "$w"
+  : > "$w/config/park-return-copy"
+  out=$(run_park "$w" tick 2>&1); [ -z "$out" ] || fail "copy-move-over: $out"
+  sleep 1
+  [ "$(cat "$w/holder.3")" = lane ] || fail "copy-move-over: turning the flag on moved a parked lane by itself"
+  out=$(run_park "$w" give-back --all 2>&1) || fail "copy-move-over: $out"
+  case "$out" in "returned lane: "*) ;; *) fail "copy-move-over: $out" ;; esac
+  [ ! -e "$w/holder.3" ] || fail "copy-move-over: the copy is still leased"
+  pass "give-back --all moves lanes parked before the opt-in, and nothing moves them by itself"
+}
+
 fm_test_run \
   test_github_gate_clean_and_each_unclean_condition \
   test_github_gate_uses_merge_guard_check_supersession \
@@ -1367,4 +1666,13 @@ fm_test_run \
   test_killed_cleanup_is_retried_and_reported_once \
   test_stale_cleanup_request_for_another_pr_is_dropped \
   test_reports_survive_until_their_wake_is_recorded \
-  test_land_waits_for_an_action_under_way
+  test_land_waits_for_an_action_under_way \
+  test_parked_lane_gives_its_copy_back_and_resume_takes_one \
+  test_copy_stays_without_the_opt_in \
+  test_copy_holding_anything_not_on_the_remote_is_kept \
+  test_copy_off_its_branch_or_not_the_lanes_own_is_kept \
+  test_another_lanes_stash_does_not_hold_the_copy \
+  test_resume_without_a_free_copy_keeps_the_lane_parked \
+  test_resume_refuses_a_branch_that_moved_and_releases_the_new_copy \
+  test_interrupted_or_failed_return_is_finished_by_the_tick \
+  test_give_back_all_moves_lanes_parked_before_the_opt_in

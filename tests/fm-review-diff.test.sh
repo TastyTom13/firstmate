@@ -49,6 +49,8 @@
 #       so no other task's landing appears
 #   (v) as (u) with a tag of the same name on the stale base -> the review
 #       still anchors on the local branch, not the tag
+#   (w) a parked lane that gave its copy back -> the same review, read from the
+#       project; the same absent copy without that park record -> refused
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -623,6 +625,23 @@ test_opted_in_local_only_base_branch_ignores_a_same_named_tag() {
   pass "fm-review-diff anchors an opted-in local-only base on the branch, not a same-named tag"
 }
 
+test_returned_review_copy_is_reviewed_from_the_project() {
+  local case_dir out
+  case_dir=$(make_case returned-copy)
+  stale_and_pr_commits "$case_dir"
+  git -C "$case_dir/wt" push -q origin "$PR_SHA:refs/pull/9/head"
+  git -C "$case_dir/wt" checkout -q --detach main
+  fm_write_meta "$case_dir/state/task-x1.meta" "window=fm-task-x1" \
+    "worktree=$case_dir/state/task-x1.copy-returned" "project=$case_dir/project" \
+    "branch=fm/task-x1" "pr=https://github.com/example/repo/pull/9"
+  ! out=$(run_review_diff "$case_dir" task-x1 2>&1) || fail "a missing copy was reviewed without a park record: $out"
+  printf 'copy=returned\n' > "$case_dir/state/task-x1.review-park"
+  out=$(run_review_diff "$case_dir" task-x1 2>&1) || fail "a returned copy could not be reviewed: $out"
+  assert_contains "$out" "+pr-fixed" "the review does not show the PR head"
+  pass "fm-review-diff reviews a parked lane whose copy went back to the pool"
+}
+
+test_returned_review_copy_is_reviewed_from_the_project
 test_pr_meta_uses_pr_head_not_stale_local
 test_pr_meta_fetches_pull_head_without_recorded_sha
 test_stale_recorded_pr_head_loses_to_fetched_pull_head

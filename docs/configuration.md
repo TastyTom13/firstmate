@@ -15,7 +15,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Replies on GitHub issues the home opened | Enable [`config/contribution-issue-replies`](#issue-replies-configcontribution-issue-replies) only if you accept the prompt injection risk of letting anyone, including untrusted non-maintainers, wake the agent with a reply. |
-| Stopping idle workers while a PR awaits review, and cleanup on merge | [Park on review](#park-on-review) |
+| Stopping idle workers while a PR awaits review, freeing their working copies, and cleanup on merge | [Park on review](#park-on-review) |
 | Disk reclaimed from a finished task's pool slot | [Pool slot reclaim](#pool-slot-reclaim-configreclaim-pool-slots) |
 | Per-run overrides and tuning | [Environment variables](#environment-variables) |
 
@@ -1102,6 +1102,27 @@ Parking never stops a worker whose newest declared wait is `paused [wait=job]` (
 A worker started with instructions from before the tag writes no tag, so its own-job wait can still park.
 While a park record is still pending, the watcher applies the usual declared-wait rechecks to the lane; a confirmed park stays quiet.
 The full behavior contract and command details are owned by [`bin/fm-park.sh`](../bin/fm-park.sh); the watcher calls its `tick` command on each check sweep.
+
+### Returning a parked lane's working copy (config/park-return-copy)
+
+A parked lane keeps its pool working copy by default, so enough lanes waiting on review leave no copy for new work.
+The optional local, gitignored `config/park-return-copy` presence flag opts this home into returning that copy to the pool once the lane is parked; it is off by default and not inherited by secondmate homes.
+A copy is returned only when it holds nothing that is not on the remote: no uncommitted or untracked file, no stash of its branch, and its branch at the same commit as the remote branch.
+Files Git ignores, such as installed dependencies and linked environment files, do not hold the copy and are not carried over.
+Anything else keeps the copy, and the lane stays parked with the reason reported.
+Only lanes on the Herdr backend return their copy; lanes on other backends park as before and keep it.
+On review activity the lane leases a copy again, checks out the same branch at the same commit, and relaunches its worker there.
+When no copy is free, the lane stays parked, reports the wait once, and tries again on each check sweep.
+
+Turning the flag on affects lanes that park from then on.
+Move lanes that are already parked with one command, which skips and names every lane whose copy must stay:
+
+```sh
+bin/fm-park.sh give-back --all
+```
+
+Use `bin/fm-park.sh give-back <task-id>` for a single lane.
+Removing the flag stops further returns; lanes whose copy is already returned still come back normally.
 
 ## PR registration scan (config/pr-register-scan)
 

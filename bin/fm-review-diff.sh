@@ -78,6 +78,9 @@ WT=$(grep '^worktree=' "$META" | cut -d= -f2-)
 PROJ=$(grep '^project=' "$META" | cut -d= -f2-)
 [ -n "$WT" ] || { echo "error: meta for task $ID is missing worktree=" >&2; exit 1; }
 [ -n "$PROJ" ] || { echo "error: meta for task $ID is missing project=" >&2; exit 1; }
+# A lane parked on review may have given its copy back (bin/fm-park.sh); its
+# branch stays in the project repository every copy shares.
+[ -d "$WT" ] || [ "$(sed -n 's/^copy=//p' "$STATE/$ID.review-park" 2>/dev/null)" != returned ] || WT=$PROJ
 [ -d "$WT" ] || { echo "error: worktree for task $ID is missing: $WT" >&2; exit 1; }
 [ -d "$PROJ" ] || { echo "error: project for task $ID is missing: $PROJ" >&2; exit 1; }
 
