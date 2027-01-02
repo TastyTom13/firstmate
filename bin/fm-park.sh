@@ -7,10 +7,11 @@
 #   fm-park.sh gate <task-id> [--expect-head <sha>]
 #   fm-park.sh park <task-id>
 #   fm-park.sh resume <task-id> --trigger <text>
+#   fm-park.sh give-back <task-id> | --all
 #   fm-park.sh land <task-id> [--if-eligible] [--detach]
 #   fm-park.sh tick
 #   fm-park.sh list
-#   fm-park.sh run <task-id> park|resume|land [<args>...]   (internal)
+#   fm-park.sh run <task-id> park|resume|give-back|land [<args>...]   (internal)
 #
 # gate is read-only: one fresh forge read of the task's recorded pr= (GitHub
 # through one gh GraphQL read, GitLab through glab api for the merge request and
@@ -81,6 +82,34 @@
 # before the launch, so the fresh worker's own reports always follow it. Success
 # removes the park record; failure keeps it with resume_error=, which crew state
 # reports as blocked and which stops tick retrying until resume runs by hand.
+# For a lane whose copy was given back, resume first leases a pool copy, checks
+# out the recorded branch at the recorded head in it, and rebinds the task record
+# to it. With no copy free it says so once, leaves the lane parked, and every
+# later tick with a trigger tries again. Any other failure releases the copy it
+# took and counts as a failed relaunch. It never moves a local branch that holds
+# another commit.
+#
+# give-back returns a parked lane's working copy to the Treehouse pool, so a lane
+# that only awaits review holds no slot. It needs config/park-return-copy; with
+# that flag park runs it itself after the stop, and a lane parked earlier keeps
+# its copy until give-back <task-id> or give-back --all is run by hand. It
+# refuses, keeping the copy, unless all of this is proven, before anything is
+# touched and again under the project's slot lock just before the return:
+#   - the lane runs on Herdr, whose shell can be moved out of the copy and back
+#     (other backends keep a `treehouse get` shell in the slot, or cannot be
+#     moved into another one), and its agent is confirmed stopped;
+#   - the copy is a pool slot leased to this task and claimed by no other task;
+#   - nothing is uncommitted or untracked (ignored files do not count), and no
+#     stash names the branch (the stash list is shared by every copy of the
+#     repository, so another branch's stash does not count);
+#   - HEAD is the task's branch at the parked head, and origin, read fresh, has
+#     that branch at the same commit.
+# The record then carries branch= and copy=: wanted (park asked for the return),
+# returning (the pool was asked), returned. The task record's worktree= names the
+# absent path state/<id>.copy-returned until resume, so no reader can mistake the
+# slot's next holder for this lane. A tick without a trigger finishes a wanted or
+# returning copy; a refusal drops wanted, and the lane stays parked with its copy.
+# The local branch is kept until teardown.
 #
 # land waits for any other park action on the lane to finish, runs
 # bin/fm-teardown.sh <task-id> (never --force), so every teardown gate still
@@ -109,7 +138,8 @@
 #   - the outcome lines detached actions published since the last tick are
 #     collected with this tick's close lines;
 #   - each parked lane gets one forge read; a trigger relaunches it, a merge is
-#     left to the merge poll, and a close without merge is reported once;
+#     left to the merge poll, a close without merge is reported once, and an
+#     unfinished give-back is run again;
 #   - with config/auto-land or config/park-on-review, each other idle ship lane
 #     with pr= and an armed merge poll gets one forge read:
 #     a close without merge is reported once (marker
@@ -126,11 +156,11 @@
 # removes and prints nothing, so the next tick retries. A quiet tick prints
 # nothing.
 #
-# A lane action started by tick (park, resume) or by the merge poll (land) runs
+# A lane action started by tick (park, resume, give-back) or by the merge poll (land) runs
 # detached, as fm-park.sh run, in its own process group with stdio closed, so it
 # outlives the watcher iteration that started it and no tick or watcher budget
 # can cut it short. It takes the lane's lock itself (state/.review-park-<id>.lock,
-# held by every park, resume and land), so a lane runs one action at a time and
+# held by every park, resume, give-back and land), so a lane runs one action at a time and
 # tick skips a lane whose lock is held. Its stdout outcome line, if any, is
 # published as state/.review-park-report-<id>-<epoch>-<pid> (a park refusal
 # prints none), and the next tick reports it.
@@ -145,11 +175,13 @@
 # Parked lanes use only the first half of the tick, reserving the rest for
 # unparked lanes.
 #
-# list prints each parked lane: id, PR, parked head, and when it parked.
+# list prints each parked lane: id, PR, parked head, when it parked, and whether
+# its working copy was returned.
 #
 # The record is key=value lines (pr, head, parked_at, slot_leased, pending
-# until the stop is confirmed, and resume_error after a failed relaunch), mode
-# 0600, published by rename.
+# until the stop is confirmed, resume_error after a failed relaunch, copy and
+# branch for a copy given back, and copy_wait while a resume waits for a free
+# copy), mode 0600, published by rename.
 # GraphQL and jq programs below are literal, not shell expressions.
 # shellcheck disable=SC2016
 set -eu
@@ -222,6 +254,15 @@ step_secs() {  # <secs>
   left=$(( DEADLINE - $(date +%s) ))
   [ "$left" -gt 0 ] || return 1
   if [ "$left" -lt "$1" ]; then printf '%s\n' "$left"; else printf '%s\n' "$1"; fi
+}
+# Releases one lock before the script exits; a lock this run does not hold is
+# left to its holder.
+lock_drop() {  # <lock-path>
+  local lock kept=
+  for lock in $LOCKS_HELD; do
+    if [ "$lock" = "$1" ]; then fm_lock_release "$lock" || true; else kept="$kept $lock"; fi
+  done
+  LOCKS_HELD=$kept
 }
 lane_lock() { printf '%s/.review-park-%s.lock' "$STATE" "$1"; }
 
@@ -304,6 +345,19 @@ record_write() {  # <id> <key=value>...
     rm -f -- "$tmp"
     return 1
   fi
+}
+
+# Rewrites only the named keys of a record; an empty value removes its key.
+record_set() {  # <id> <key=value>...
+  local id=$1 line kv
+  local -a kept=()
+  shift
+  while IFS= read -r line; do
+    for kv in "$@"; do [ "${line%%=*}" != "${kv%%=*}" ] || continue 2; done
+    kept+=("$line")
+  done < "$(record_path "$id")"
+  for kv in "$@"; do [ -z "${kv#*=}" ] || kept+=("$kv"); done
+  record_write "$id" "${kept[@]}"
 }
 
 status_append() {  # <id> <line>
@@ -602,11 +656,32 @@ park_preflight() {  # <id>
   esac
 }
 
+# Who holds the lease on a pool copy, read from Treehouse; prints nothing for an
+# unleased slot and fails when the pool cannot be read.
+slot_holder() {  # <project> <worktree> [<treehouse-arg>...]
+  local project=$1 wt secs status
+  wt=$(CDPATH='' cd -- "$2" && pwd -P) || return 1
+  shift 2
+  secs=$(step_secs 60) || return 1
+  status=$( (cd "$project" && fm_run_timed "$secs" treehouse status --json "$@") 2>/dev/null) || return 1
+  printf '%s' "$status" | jq -er --arg p "$wt" \
+    '[.[] | select(.status == "leased" and .path == $p) | .lease_holder] | first // ""' 2>/dev/null
+}
+
+# Sets POOL_ROOT to the treehouse arguments that address <worktree>'s own pool:
+# a pool under a non-default root (<root>/.treehouse/<pool>) is addressed
+# through that root.
+pool_root_of() {  # <worktree>
+  local pool
+  POOL_ROOT=()
+  pool=$(dirname "$(dirname "$(CDPATH='' cd -- "$1" && pwd -P)")")
+  [ "$(basename "$(dirname "$pool")")" != .treehouse ] || POOL_ROOT=(--root "$(dirname "$(dirname "$pool")")")
+}
+
 # Durable Treehouse lease for a pool slot; prints yes when taken, no when the
 # copy is not a Treehouse slot, and fails when a slot cannot be leased.
 slot_lease() {  # <id>
-  local id=$1 meta project wt slot_dir pool slot leased holder secs
-  local -a root=()
+  local id=$1 meta project wt slot leased holder secs
   meta="$STATE/$id.meta"
   project=$(fm_meta_get "$meta" project)
   wt=$(fm_meta_get "$meta" worktree)
@@ -615,30 +690,24 @@ slot_lease() {  # <id>
     return 0
   fi
   # treehouse lease names a slot, resolved against the pool of the repository
-  # it runs in, so a pool under a non-default root (<root>/.treehouse/<pool>)
-  # is addressed through that root; the printed path is verified either way.
-  slot_dir=$(dirname "$(CDPATH='' cd -- "$wt" && pwd -P)")
-  slot=$(basename "$slot_dir")
-  pool=$(dirname "$slot_dir")
-  [ "$(basename "$(dirname "$pool")")" != .treehouse ] || root=(--root "$(dirname "$(dirname "$pool")")")
+  # it runs in; the printed path is verified either way.
+  slot=$(basename "$(dirname "$(CDPATH='' cd -- "$wt" && pwd -P)")")
+  pool_root_of "$wt"
   # A lane parked before and relaunched since still holds its lease, which
   # treehouse lease refuses to take again, so this task's own lease counts.
-  secs=$(step_secs 60) || return 1
-  holder=$( (cd "$project" && fm_run_timed "$secs" treehouse status --json "${root[@]}") 2>/dev/null \
-    | jq -r --arg p "$(CDPATH='' cd -- "$wt" && pwd -P)" \
-      '[.[] | select(.status == "leased" and .path == $p) | .lease_holder] | first // empty' 2>/dev/null) || holder=
+  holder=$(slot_holder "$project" "$wt" ${POOL_ROOT[@]+"${POOL_ROOT[@]}"}) || holder=
   if [ "$holder" = "$id" ]; then
     printf 'yes\n'
     return 0
   fi
   secs=$(step_secs 60) || return 1
-  leased=$( (cd "$project" && fm_run_timed "$secs" treehouse lease "$slot" --lease-holder "$id" "${root[@]}") 2>/dev/null) || return 1
+  leased=$( (cd "$project" && fm_run_timed "$secs" treehouse lease "$slot" --lease-holder "$id" ${POOL_ROOT[@]+"${POOL_ROOT[@]}"}) 2>/dev/null) || return 1
   [ "$(CDPATH='' cd -- "$leased" 2>/dev/null && pwd -P)" = "$(CDPATH='' cd -- "$wt" && pwd -P)" ] || return 1
   printf 'yes\n'
 }
 
 cmd_park() {
-  local id=${1-} why result head local_head pr lease parked_at out rc=0 line inbox_lock
+  local id=${1-} why result head local_head pr lease parked_at out rc=0 line inbox_lock copy=
   task_id_ok "$id" || die "usage: fm-park.sh park <task-id>" 2
   lock_try "$(lane_lock "$id")" || die "another park action holds $id"
   why=$(park_preflight "$id") || die "refusing to park $id: $why"
@@ -668,24 +737,300 @@ cmd_park() {
   fi
   # Written before the stop and marked pending, so a park that dies after the
   # stop still leaves the lane watched; the next tick settles it.
-  record_write "$id" "pr=$pr" "head=$head" "parked_at=$parked_at" "slot_leased=$lease" "pending=1" \
+  [ ! -e "$CONFIG/park-return-copy" ] || copy=copy=wanted
+  record_write "$id" "pr=$pr" "head=$head" "parked_at=$parked_at" "slot_leased=$lease" "pending=1" ${copy:+"$copy"} \
     || die "refusing to park $id: its park record could not be written"
   out=$(FM_HOME=$FM_HOME fm_run_timed "$ACTION_SECS" "$CONTROL_BIN" "$id" exit 2>&1) || rc=$?
   if [ "$rc" -ne 0 ]; then
     die "refusing to park $id: the agent could not be stopped: $(printf '%s\n' "$out" | tail -1); the next tick settles its pending park record"
   fi
-  record_write "$id" "pr=$pr" "head=$head" "parked_at=$parked_at" "slot_leased=$lease" \
+  record_set "$id" pending= \
     || die "$id: the agent was stopped but its park record could not be marked parked; the next tick settles it"
   line="paused [at=$(date +%s)]: parked on review: PR $pr clean at ${head:0:12}; agent stopped, relaunches on review activity"
   status_append "$id" "$line"
   fm_parent_channel_report "$FM_HOME" "$STATE" "$line" >/dev/null 2>&1 || true
   printf 'parked %s: PR %s clean at %s; agent stopped\n' "$id" "$pr" "${head:0:12}"
+  [ -n "$copy" ] || return 0
+  lock_drop "$inbox_lock"
+  # The lane is parked either way; a kept copy is reported, not a failed park.
+  if give_back "$id"; then
+    printf '%s: working copy returned to the pool\n' "$id"
+  else
+    printf '%s: working copy kept: %s\n' "$id" "$WHY"
+  fi
+}
+
+# --- working copy ----------------------------------------------------------
+
+# Why the last give_back or take_copy did not succeed.
+WHY=
+copy_gone_path() { printf '%s/%s.copy-returned' "$STATE" "$1"; }
+project_slot_lock() { fm_treehouse_project_lock_path "$(fm_meta_get "$STATE/$1.meta" project)"; }
+
+# Points the task record's worktree= at <path>, every other line untouched.
+meta_set_worktree() {  # <id> <path>
+  local meta="$STATE/$1.meta" lock tmp rc=0
+  lock=$(fm_meta_lock_path "$meta") || return 1
+  fm_lock_acquire_wait_max "$lock" 30 || return 1
+  LOCKS_HELD="$LOCKS_HELD $lock"
+  tmp=$(mktemp "$STATE/.review-park.XXXXXX") || rc=1
+  if [ "$rc" = 0 ]; then
+    { [ -f "$meta" ] && cp -p -- "$meta" "$tmp" \
+      && FM_PARK_WT=$2 awk '/^worktree=/ { print "worktree=" ENVIRON["FM_PARK_WT"]; next } { print }' "$meta" > "$tmp" \
+      && mv -f -- "$tmp" "$meta"; } || { rm -f -- "$tmp"; rc=1; }
+  fi
+  lock_drop "$lock"
+  return "$rc"
+}
+
+# 0 when the copy holds nothing the remote lacks: no uncommitted or untracked
+# file, no stash of its branch, and HEAD on <branch> at <head> with origin's
+# branch, read fresh, at the same commit. Otherwise sets WHY and returns 1, or
+# 2 when a fact could not be read.
+copy_proof() {  # <worktree> <branch> <head>
+  local wt=$1 branch=$2 head=$3 out secs
+  out=$(git -C "$wt" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null) \
+    || { WHY="its status could not be read"; return 2; }
+  [ -z "$out" ] || { WHY="it has uncommitted or untracked files"; return 1; }
+  out=$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null) || { WHY="it is not on a branch"; return 1; }
+  [ "$out" = "$branch" ] || { WHY="it is on $out, not the task's branch $branch"; return 1; }
+  out=$(git -C "$wt" rev-parse --verify HEAD 2>/dev/null) || { WHY="its HEAD could not be read"; return 2; }
+  [ "$out" = "$head" ] || { WHY="it is at ${out:0:12}, not at the parked commit ${head:0:12}"; return 1; }
+  out=$(git -C "$wt" stash list --format=%gs 2>/dev/null) || { WHY="the stash list could not be read"; return 2; }
+  while IFS= read -r out; do
+    case "$out" in "WIP on $branch: "*|"On $branch: "*) WHY="a stash holds work of $branch"; return 1 ;; esac
+  done <<< "$out"
+  secs=$(step_secs "$READ_SECS") || { WHY="the tick ran out of time"; return 2; }
+  out=$(GIT_TERMINAL_PROMPT=0 fm_run_timed "$secs" git -C "$wt" ls-remote origin "refs/heads/$branch" 2>/dev/null) \
+    || { WHY="the remote branch could not be read"; return 2; }
+  [ -n "$out" ] || { WHY="the remote has no branch $branch"; return 1; }
+  out=${out%%[[:space:]]*}
+  [ "$out" = "$head" ] || { WHY="the remote branch is at ${out:0:12}, not at the parked commit ${head:0:12}"; return 1; }
+}
+
+# 0 when a return cut short left the copy detached with nothing of its own.
+copy_half_returned() {  # <worktree>
+  local out
+  ! git -C "$1" symbolic-ref --quiet HEAD >/dev/null 2>&1 || return 1
+  out=$(git -C "$1" status --porcelain --untracked-files=all 2>/dev/null) && [ -z "$out" ] || return 1
+  out=$(git -C "$1" log -1 --format=%H HEAD --not --remotes 2>/dev/null) && [ -z "$out" ]
+}
+
+# Proves the lane's Herdr agent stopped and moves its shell to the project
+# directory, because the pool ends every process it finds in a returned copy and
+# Herdr closes a pane whose shell ends. A pane already gone needs no move. The
+# relaunch moves the shell into the copy it is given (bin/fm-spawn.sh).
+shell_leave_copy() {  # <target> <project>
+  fm_run_timed 60 bash -c '
+    . "$1/fm-backend.sh" && fm_backend_source herdr || exit 1
+    case "$(fm_backend_agent_state herdr "$2")" in
+      dead) ;;
+      missing) fm_backend_herdr_endpoint_confirmed_gone "$2"; exit ;;
+      *) exit 1 ;;
+    esac
+    want=$(CDPATH= cd -- "$3" && pwd -P) || exit 1
+    fm_backend_herdr_send_text_line "$2" "cd -- $4" || exit 1
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      seen=$(fm_backend_herdr_current_path "$2")
+      [ -z "$seen" ] || [ "$(CDPATH= cd -- "$seen" 2>/dev/null && pwd -P)" != "$want" ] || exit 0
+      sleep 0.5
+    done
+    exit 1' _ "$SCRIPT_DIR" "$1" "$2" "'${2//\'/\'\\\'\'}'" >/dev/null 2>&1
+}
+
+# Removes the firstmate hook files the launch wrote into the copy, so they never
+# fire for the slot's next task. Tracked files are the project's own.
+copy_clear_wiring() {  # <id> <worktree>
+  local wt=$2 path harness
+  harness=$(fm_control_harness_family "$(fm_meta_get "$STATE/$1.meta" harness)") || harness=
+  while IFS= read -r path; do
+    case "$path" in "$wt"/*) ;; *) continue ;; esac
+    git -C "$wt" ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || rm -f -- "$path"
+  done <<< "$wt/.claude/settings.local.json
+$(fm_control_harness_wiring_paths "$harness" "$wt" "$STATE" "$1" ship)"
+}
+
+# Returns a parked lane's copy to the pool; the caller holds the lane lock.
+# 0 returned, 1 refused, 2 not settled now and worth another try; WHY says why.
+# A refusal drops copy=wanted, so only an unsettled return is tried again.
+give_back() {  # <id>
+  local id=$1 rc=0 control slots=
+  control="$STATE/.control-$id.lock"
+  # A hand-run relaunch or cleanup of the lane holds this same lock.
+  lock_try "$control" || { WHY="another lifecycle action is running on the lane"; return 2; }
+  give_back_locked "$id" || rc=$?
+  slots=$(project_slot_lock "$id") && lock_drop "$slots"
+  lock_drop "$control"
+  [ "$rc" != 1 ] || [ "$(record_get "$id" copy)" != wanted ] || record_set "$id" copy= || true
+  return "$rc"
+}
+
+give_back_locked() {  # <id>
+  local id=$1 meta project wt head branch copy holder lock out gone rc
+  meta="$STATE/$id.meta"
+  copy=$(record_get "$id" copy)
+  head=$(record_get "$id" head)
+  project=$(fm_meta_get "$meta" project)
+  wt=$(fm_meta_get "$meta" worktree)
+  gone=$(copy_gone_path "$id")
+  if [ "$copy" = returning ] && { [ "$wt" = "$gone" ] || [ ! -d "$wt" ]; }; then
+    give_back_record "$id"; return
+  fi
+  [ "$(fm_backend_of_meta "$meta")" = herdr ] || { WHY="only a lane on the Herdr backend can leave its copy"; return 1; }
+  fm_treehouse_pool_slot "$project" "$wt" || { WHY="it is not a pool copy of the project"; return 1; }
+  branch=$(fm_meta_get "$meta" branch)
+  [ -n "$branch" ] || branch=$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null) || { WHY="it is not on a branch"; return 1; }
+  [ "$copy" = returning ] || copy_proof "$wt" "$branch" "$head" || return
+  shell_leave_copy "$(fm_backend_target_of_meta "$meta")" "$project" \
+    || { WHY="its agent is not proven stopped, or its shell did not leave the copy"; return 2; }
+  # Every spawn and cleanup that takes or returns a slot of this project holds
+  # this lock, so the slot cannot change hands between the checks and the return.
+  if ! lock=$(project_slot_lock "$id") || ! fm_lock_acquire_wait_max "$lock" 60; then
+    WHY="another slot of the project is being handed out or returned"; return 2
+  fi
+  LOCKS_HELD="$LOCKS_HELD $lock"
+  pool_root_of "$wt"
+  holder=$(slot_holder "$project" "$wt" ${POOL_ROOT[@]+"${POOL_ROOT[@]}"}) || { WHY="the pool could not be read"; return 2; }
+  if [ "$holder" != "$id" ]; then
+    [ "$copy" != returning ] || { give_back_record "$id"; return; }
+    WHY="the pool copy is not leased to this task (${holder:-no holder})"; return 1
+  fi
+  fm_treehouse_slot_owner_state "$wt" "$id"
+  case "$FM_TREEHOUSE_SLOT_OWNER" in
+    mine|absent) ;;
+    *) WHY="the pool copy is claimed by ${FM_TREEHOUSE_SLOT_OWNER_ID:-an unreadable claim}"; return 1 ;;
+  esac
+  rc=0
+  copy_proof "$wt" "$branch" "$head" || rc=$?
+  [ "$rc" = 0 ] || { [ "$copy" = returning ] && copy_half_returned "$wt"; } || return "$rc"
+  record_set "$id" copy=returning "branch=$branch" || { WHY="the park record could not be written"; return 2; }
+  copy_clear_wiring "$id" "$wt"
+  if ! out=$( (cd "$project" && fm_run_timed 120 treehouse return --force --if-lease-holder "$id" "$wt") </dev/null 2>&1); then
+    WHY="the pool did not take it back: $(printf '%s\n' "$out" | tail -1)"; return 2
+  fi
+  fm_treehouse_slot_owner_release "$wt" "$id"
+  give_back_record "$id"
+}
+
+give_back_record() {  # <id>
+  if ! meta_set_worktree "$1" "$(copy_gone_path "$1")" || ! record_set "$1" copy=returned slot_leased=no; then
+    WHY="it is back in the pool, but the lane's records are not updated yet"; return 2
+  fi
+}
+
+give_back_one() {  # <id>
+  local id=$1 rc=0 before
+  lock_try "$(lane_lock "$id")" || { printf 'fm-park: %s: another park action holds it\n' "$id" >&2; return 1; }
+  before=$(record_get "$id" copy)
+  if [ ! -e "$(record_path "$id")" ]; then
+    rc=1; WHY="it is not parked"
+  elif [ -n "$(record_get "$id" pending)" ]; then
+    rc=2; WHY="its park is not finished"
+  elif [ "$before" = returned ]; then
+    printf '%s: working copy already returned\n' "$id"
+  else
+    give_back "$id" || rc=$?
+    [ "$rc" != 0 ] || printf 'returned %s: working copy is back in the pool; PR %s stays parked\n' "$id" "$(record_get "$id" pr)"
+  fi
+  lock_drop "$(lane_lock "$id")"
+  case "$rc" in
+    0) return 0 ;;
+    1) printf '%s: working copy kept: %s\n' "$id" "$WHY" ;;
+    *) printf '%s: working copy kept: %s\n' "$id" "$WHY" >&2 ;;
+  esac
+  return 1
+}
+
+cmd_give_back() {
+  local id=${1-} rec rc=0
+  [ "$id" = --all ] || task_id_ok "$id" || die "usage: fm-park.sh give-back <task-id> | --all" 2
+  # A return under way is finished even after the home opted out.
+  [ -e "$CONFIG/park-return-copy" ] || { [ "$id" != --all ] && [ "$(record_get "$id" copy)" = returning ]; } \
+    || die "returning a parked lane's working copy is off in this home; create config/park-return-copy first"
+  [ "$id" = --all ] || { give_back_one "$id"; return; }
+  for rec in "$STATE"/*.review-park; do
+    [ -e "$rec" ] || continue
+    id=$(basename "$rec" .review-park)
+    task_id_ok "$id" && [ -f "$STATE/$id.meta" ] || continue
+    give_back_one "$id" || rc=1
+  done
+  return "$rc"
+}
+
+# Leases a pool copy for a lane whose own was given back, puts the recorded
+# branch at the recorded head in it, and rebinds the task record to it; the
+# caller holds the lane lock. 0 bound, 1 failed with no copy held, 2 no copy
+# could be leased; WHY says why.
+take_copy() {  # <id>
+  local id=$1 rc=0 control slots
+  control="$STATE/.control-$id.lock"
+  TAKEN_COPY=
+  lock_try "$control" || { WHY="another lifecycle action is running on the lane"; return 2; }
+  take_copy_locked "$id" || rc=$?
+  # The pool gives out clean copies and a failure above changes no file, so
+  # this return discards nothing. A copy leased before this call is not released.
+  if [ "$rc" != 0 ] && [ -n "$TAKEN_COPY" ]; then
+    (cd "$(fm_meta_get "$STATE/$id.meta" project)" \
+      && fm_run_timed 120 treehouse return --force --if-lease-holder "$id" "$TAKEN_COPY") </dev/null >/dev/null 2>&1 \
+      || WHY="$WHY; the unused copy $TAKEN_COPY stays leased to $id"
+  fi
+  slots=$(project_slot_lock "$id") && lock_drop "$slots"
+  lock_drop "$control"
+  return "$rc"
+}
+
+take_copy_locked() {  # <id>
+  local id=$1 project branch head lock root status wt at
+  local -a root_args=()
+  project=$(fm_meta_get "$STATE/$id.meta" project)
+  branch=$(record_get "$id" branch)
+  head=$(record_get "$id" head)
+  if ! lock=$(project_slot_lock "$id") || ! fm_lock_acquire_wait_max "$lock" 120; then
+    WHY="another slot of the project is being handed out or returned"; return 2
+  fi
+  LOCKS_HELD="$LOCKS_HELD $lock"
+  # The same pool bin/fm-spawn.sh takes this home's slots from.
+  root=$(fm_treehouse_spawn_root "$FM_HOME") || { WHY="the home's pool could not be resolved"; return 2; }
+  [ -z "$root" ] || root_args=(--root "$root")
+  # A lease an interrupted resume or return left on this task is used first.
+  if ! status=$( (cd "$project" && fm_run_timed 60 treehouse ${root_args[@]+"${root_args[@]}"} status --json) 2>/dev/null) \
+    || ! wt=$(printf '%s' "$status" | jq -r --arg id "$id" \
+      '[.[] | select(.status == "leased" and .lease_holder == $id) | .path] | first // empty' 2>/dev/null); then
+    WHY="the pool could not be read"; return 2
+  fi
+  if [ -z "$wt" ]; then
+    wt=$( (cd "$project" && fm_run_timed "$ACTION_SECS" treehouse ${root_args[@]+"${root_args[@]}"} get --lease --lease-holder "$id") \
+      </dev/null 2>"$PARK_TMP/get") && [ -n "$wt" ] \
+      || { WHY="no working copy could be leased: $(tail -1 "$PARK_TMP/get")"; return 2; }
+    TAKEN_COPY=$wt
+  fi
+  fm_treehouse_pool_slot "$project" "$wt" || { WHY="the pool gave $wt, which is not a copy of $project"; return 1; }
+  status=$(git -C "$wt" status --porcelain --untracked-files=all 2>/dev/null) && [ -z "$status" ] \
+    || { WHY="the pool copy $wt is not clean"; return 1; }
+  if ! git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null; then
+    GIT_TERMINAL_PROMPT=0 fm_run_timed 60 git -C "$wt" fetch -q origin "refs/heads/$branch" >/dev/null 2>&1 || true
+    git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || { WHY="the parked commit ${head:0:12} could not be fetched"; return 1; }
+  fi
+  if at=$(git -C "$wt" rev-parse --quiet --verify "refs/heads/$branch" 2>/dev/null); then
+    [ "$at" = "$head" ] || { WHY="the local branch $branch is at ${at:0:12}, not at the parked commit ${head:0:12}"; return 1; }
+    at=$(git -C "$wt" checkout -q "$branch" -- 2>&1) || { WHY="$branch could not be checked out: $(printf '%s\n' "$at" | tail -1)"; return 1; }
+  else
+    at=$(git -C "$wt" checkout -q -b "$branch" "$head" 2>&1) || { WHY="$branch could not be checked out: $(printf '%s\n' "$at" | tail -1)"; return 1; }
+  fi
+  fm_treehouse_slot_owner_claim "$wt" "$id" "$FM_HOME" || { WHY="the pool copy $wt could not be claimed"; return 1; }
+  if ! meta_set_worktree "$id" "$wt"; then
+    fm_treehouse_slot_owner_release "$wt" "$id"
+    WHY="the task record could not be written"; return 1
+  fi
+  # From here the lane holds the copy, whatever happens to its relaunch.
+  TAKEN_COPY=
+  record_set "$id" copy= branch= copy_wait= slot_leased=yes || { WHY="the park record could not be written"; return 1; }
 }
 
 # --- resume ----------------------------------------------------------------
 
 cmd_resume() {
-  local id=${1-} trigger pr head note out rc=0 rec
+  local id=${1-} trigger pr head note out rc=0 rec where='the same local copy'
   task_id_ok "$id" || die "usage: fm-park.sh resume <task-id> --trigger <text>" 2
   shift
   [ "${1-}" = --trigger ] && [ -n "${2-}" ] || die "usage: fm-park.sh resume <task-id> --trigger <text>" 2
@@ -695,10 +1040,30 @@ cmd_resume() {
   lock_try "$(lane_lock "$id")" || die "another park action holds $id"
   pr=$(record_get "$id" pr)
   head=$(record_get "$id" head)
+  case "$(record_get "$id" copy)" in
+    returning|returned)
+      take_copy "$id" || rc=$?
+      if [ "$rc" = 2 ]; then
+        out="waiting $id: PR $pr ($trigger): no working copy for it: $WHY; the lane stays parked and the next check tries again"
+        # Said once per wait: every later tick with the same trigger comes back here.
+        [ -z "$(record_get "$id" copy_wait)" ] || die "$out"
+        record_set "$id" "copy_wait=$(date +%s)" || true
+        printf '%s\n' "$out"
+        return 1
+      elif [ "$rc" != 0 ]; then
+        record_set "$id" "resume_error=$(date +%s)" || true
+        printf 'relaunch-failed %s: PR %s (%s): %s\n' "$id" "$pr" "$trigger" "$WHY"
+        return 1
+      fi
+      where='a new local copy' ;;
+    wanted) record_set "$id" copy= || die "$id: its park record could not be written" ;;
+  esac
   note="$PARK_TMP/note"
   {
     printf 'This lane was parked on review: PR %s was clean and ready to merge at head %s, so its previous agent was stopped.\n' "$pr" "$head"
-    printf 'You are a fresh agent relaunched in the same local copy on the same branch because: %s.\n' "$trigger"
+    printf 'You are a fresh agent relaunched in %s on the same branch because: %s.\n' "$where" "$trigger"
+    [ "$where" != 'a new local copy' ] \
+      || printf 'Everything committed is there, at commit %s. Files Git ignores are not: install dependencies and link environment files again as your instructions say, and do not create the branch again.\n' "$head"
     printf 'Read the PR and its new review activity, address it on this branch, then report again exactly as your instructions define done.\n'
   } > "$note"
   # Written before the launch, so the fresh worker's own reports always follow
@@ -706,8 +1071,7 @@ cmd_resume() {
   status_append "$id" "working [at=$(date +%s)]: relaunched from review park: $trigger"
   out=$(FM_HOME=$FM_HOME fm_run_timed "$ACTION_SECS" "$CONTROL_BIN" "$id" relaunch --note-file "$note" 2>&1) || rc=$?
   if [ "$rc" -ne 0 ]; then
-    record_write "$id" "pr=$pr" "head=$head" "parked_at=$(record_get "$id" parked_at)" \
-      "slot_leased=$(record_get "$id" slot_leased)" "resume_error=$(date +%s)" || true
+    record_set "$id" "resume_error=$(date +%s)" || true
     printf 'relaunch-failed %s: PR %s (%s): %s\n' "$id" "$pr" "$trigger" "$(printf '%s\n' "$out" | tail -1)"
     return 1
   fi
@@ -783,10 +1147,10 @@ cmd_land() {
 
 cmd_run() {
   local id=${1-} verb=${2-} out
-  task_id_ok "$id" || die "usage: fm-park.sh run <task-id> park|resume|land [<args>...]" 2
-  case "$verb" in park|resume|land) ;; *) die "usage: fm-park.sh run <task-id> park|resume|land [<args>...]" 2 ;; esac
+  task_id_ok "$id" || die "usage: fm-park.sh run <task-id> park|resume|give-back|land [<args>...]" 2
+  case "$verb" in park|resume|give-back|land) ;; *) die "usage: fm-park.sh run <task-id> park|resume|give-back|land [<args>...]" 2 ;; esac
   shift 2
-  out=$( LOCKS_HELD=; trap release_locks EXIT; "cmd_$verb" "$id" "$@" 2>/dev/null ) || true
+  out=$( LOCKS_HELD=; trap release_locks EXIT; "cmd_${verb//-/_}" "$id" "$@" 2>/dev/null ) || true
   if [ -n "$out" ]; then
     case "$out" in *"another lifecycle action is already running"*|*"another park action still holds"*) return 0 ;; esac
     report_write "$id" "$out" || return 1
@@ -825,7 +1189,13 @@ watch_parked() {  # <id>
     closed) closed_once "$id" "$pr"; return 0 ;;
   esac
   triggers=$(printf '%s' "$result" | jq -r '.triggers | join("; ")')
-  [ -n "$triggers" ] || return 0
+  if [ -z "$triggers" ]; then
+    case "$(record_get "$id" copy)" in
+      returning) action_start "$id" give-back ;;
+      wanted) [ ! -e "$CONFIG/park-return-copy" ] || action_start "$id" give-back ;;
+    esac
+    return 0
+  fi
   action_start "$id" resume --trigger "$triggers"
 }
 
@@ -863,8 +1233,7 @@ settle_pending() {  # <id>
     "$SCRIPT_DIR/fm-backend.sh" "$(fm_backend_of_meta "$meta")" "$(fm_backend_target_of_meta "$meta")" 2>/dev/null) || true
   case "$alive" in
     dead)
-      record_write "$id" "pr=$(record_get "$id" pr)" "head=$(record_get "$id" head)" \
-        "parked_at=$(record_get "$id" parked_at)" "slot_leased=$(record_get "$id" slot_leased)" ;;
+      record_set "$id" pending= ;;
     alive)
       parked_at=$(record_get "$id" parked_at)
       [[ "$parked_at" =~ ^[0-9]+$ ]] || return 0
@@ -951,7 +1320,7 @@ cmd_list() {
     printf '%s\tPR %s\thead %s\tparked %s%s\n' "$id" "$(record_get "$id" pr)" \
       "$(record_get "$id" head | cut -c1-12)" \
       "$(date -u -r "$(record_get "$id" parked_at)" +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -d "@$(record_get "$id" parked_at)" +%Y-%m-%dT%H:%MZ 2>/dev/null || record_get "$id" parked_at)" \
-      "$([ -z "$(record_get "$id" pending)" ] || printf '\tparking; stop not yet confirmed')$([ -z "$(record_get "$id" resume_error)" ] || printf '\trelaunch failed; run fm-park.sh resume by hand')"
+      "$([ -z "$(record_get "$id" pending)" ] || printf '\tparking; stop not yet confirmed')$([ "$(record_get "$id" copy)" != returned ] || printf '\tworking copy returned')$([ -z "$(record_get "$id" resume_error)" ] || printf '\trelaunch failed; run fm-park.sh resume by hand')"
   done
 }
 
@@ -961,6 +1330,7 @@ case "${1:-}" in
   gate) shift; cmd_gate "$@" ;;
   park) shift; cmd_park "$@" ;;
   resume) shift; cmd_resume "$@" ;;
+  give-back) shift; cmd_give_back "$@" ;;
   land) shift; cmd_land "$@" ;;
   tick) cmd_tick ;;
   list) cmd_list ;;

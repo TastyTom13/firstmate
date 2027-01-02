@@ -4503,6 +4503,14 @@ elif [ -d "$WT" ] && [ "$KIND" != secondmate ]; then
     teardown_note_dirty_return "$WT"
     teardown_destroy_pool_slot "$WT" "$PROJ" "worktree"
   fi
+elif [ "$KIND" != secondmate ] && [ "$(fm_meta_get "$STATE/$ID.review-park" copy)" = returned ]; then
+  # bin/fm-park.sh already returned this lane's copy, having proven origin holds
+  # its branch at the parked head. Only that exact ref is dropped: a branch that
+  # moved since, or is checked out in another copy, stays.
+  branch=$(fm_meta_get "$STATE/$ID.review-park" branch)
+  if [ -n "$branch" ] && [ "$(git -C "$PROJ" rev-parse --quiet --verify "refs/heads/$branch" 2>/dev/null)" = "$(fm_meta_get "$STATE/$ID.review-park" head)" ]; then
+    git -C "$PROJ" branch -D "$branch" >/dev/null 2>&1 || true
+  fi
 fi
 
 if [ "$BACKEND" = rex ] && [ "$KIND" = secondmate ] && [ "$TEARDOWN_WINDOWLESS" != 1 ]; then

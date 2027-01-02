@@ -1215,6 +1215,38 @@ test_teardown_manual_backend_leaves_the_backlog_to_the_operator() {
   pass "teardown honors config/backlog-backend=manual and still finishes cleanly"
 }
 
+# A lane parked on review may have given its copy back (bin/fm-park.sh): its
+# record then names an absent copy, and another task may hold the old slot.
+test_returned_review_copy_cleans_up_without_touching_a_copy() {
+  local case_dir head moved
+  for moved in 0 1; do
+    case_dir=$(make_case "returned-copy-$moved")
+    write_meta "$case_dir" no-mistakes ship "$case_dir/state/task-x1.copy-returned"
+    wt_commit "$case_dir" "reviewed work"
+    git -C "$case_dir/wt" push -q origin fm/task-x1
+    head=$(git -C "$case_dir/wt" rev-parse HEAD)
+    printf 'pr=https://github.com/example/repo/pull/7\nhead=%s\nparked_at=1\nbranch=fm/task-x1\ncopy=returned\n' "$head" \
+      > "$case_dir/state/task-x1.review-park"
+    [ "$moved" = 0 ] || wt_commit "$case_dir" "later work"
+    # The old copy now belongs to another task, with work of its own.
+    git -C "$case_dir/wt" checkout -q --detach main
+    printf 'other\n' > "$case_dir/wt/other.txt"
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/treehouse.log"\n' "$case_dir" > "$case_dir/fakebin/treehouse"
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" \
+      || fail "returned-copy-$moved: teardown refused: $(cat "$case_dir/stderr")"
+    assert_absent "$case_dir/state/task-x1.meta" "returned-copy-$moved: the task record was kept"
+    assert_absent "$case_dir/state/task-x1.review-park" "returned-copy-$moved: the park record was kept"
+    assert_absent "$case_dir/treehouse.log" "returned-copy-$moved: teardown asked the pool for a copy this task no longer holds"
+    assert_present "$case_dir/wt/other.txt" "returned-copy-$moved: the next holder's file is gone"
+    if [ "$moved" = 0 ]; then
+      ! git -C "$case_dir/project" rev-parse -q --verify refs/heads/fm/task-x1 >/dev/null || fail "returned-copy-0: the pushed local branch was left behind"
+    else
+      git -C "$case_dir/project" rev-parse -q --verify refs/heads/fm/task-x1 >/dev/null || fail "returned-copy-1: a branch with later work was deleted"
+    fi
+  done
+  pass "a parked lane that gave its copy back cleans up its records and pushed branch, never a copy and never a branch that moved"
+}
+
 test_local_only_truly_unpushed_refuses() {
   local case_dir rc
   case_dir=$(make_case truly-unpushed)
@@ -7457,6 +7489,7 @@ test_process_spawned_during_grace_is_reaped_on_later_pass
 test_persistent_scan_refuses_after_bounded_retries
 test_process_exit_during_identity_lookup_does_not_refuse
 test_run_abort_precedes_process_reap_precedes_worktree_removal
+test_returned_review_copy_cleans_up_without_touching_a_copy
 test_shared_worktree_refuses_and_changes_nothing
 test_shared_worktree_refusal_survives_force
 test_release_shared_record_retires_records_only
