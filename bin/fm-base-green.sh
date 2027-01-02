@@ -38,8 +38,9 @@
 # when the branch head's own push runs are all finished and passed (at least one
 # success, none other than success or skipped) and the failed workflow has no
 # push run there, as when a path filter left it out. It still counts while the
-# head has no push run, an unfinished, cancelled or failed one, or any push run
-# of that workflow, and when the head or its runs cannot be read.
+# head has no push run, an unfinished, cancelled or failed one, any push run of
+# that workflow, or a full head push listing, and when the head or its runs cannot
+# be read.
 #
 # Red when any workflow's failed run (failure, timed_out, startup_failure, or
 # action_required) still counts; green when every workflow's run succeeded, was
@@ -147,8 +148,9 @@ head_push_pass_url() {  # <gating run JSON>
   # No --status filter: an unfinished run must be seen.
   part=$(gh_in_clone run list --branch "$BRANCH" --event push --commit "$head" --limit "$RUN_LIMIT" \
     --json "$FIELDS" 2>"$err") || return 1
-  printf '%s' "$part" | jq -er --arg head "$head" --argjson failed "$1" '
-    select($failed.event == "push"
+  printf '%s' "$part" | jq -er --arg head "$head" --argjson failed "$1" --argjson limit "$RUN_LIMIT" '
+    select(length < $limit
+      and $failed.event == "push"
       and $failed.headSha != $head
       and all(.[]; .conclusion == "success" or .conclusion == "skipped")
       and all(.[]; .workflowDatabaseId != $failed.workflowDatabaseId))
