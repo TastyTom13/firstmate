@@ -419,6 +419,18 @@ test_green_head_push_runs_clear_old_failure_of_another_workflow() {
   pass "an old failed push run of a workflow that did not run on a fully green branch head does not keep the branch red"
 }
 
+test_pr_only_failure_keeps_old_failure() {
+  local c out rc
+  c=$(make_case pr-only)
+  write_path_filter_case "$c"
+  jq 'map(if .databaseId == 1 then .event = "pull_request" else . end)' \
+    "$c/runs.json" > "$c/runs.new" && mv "$c/runs.new" "$c/runs.json"
+  out=$(run_check "$c" demo); rc=$?
+  [ "$rc" -eq 1 ] || fail "pr-only: exit $rc, want 1 ($out)"
+  [ "$out" = "red dev https://x/runs/1 (jobs unread)" ] || fail "pr-only: got '$out'"
+  pass "an old failed pull-request-only workflow is not cleared by green push runs"
+}
+
 test_unproven_head_keeps_old_failure() {
   local c out rc filter
   c=$(make_case path-filter-unproven)
@@ -457,5 +469,6 @@ test_job_gone_from_green_head_run
 test_job_gone_but_head_run_unproven
 test_failed_run_on_head_commit_stands
 test_green_head_push_runs_clear_old_failure_of_another_workflow
+test_pr_only_failure_keeps_old_failure
 test_unproven_head_keeps_old_failure
 test_session_start_lists_base_branches

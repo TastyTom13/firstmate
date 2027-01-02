@@ -91,7 +91,7 @@ gh_in_clone() {
 err=$(mktemp "${TMPDIR:-/tmp}/fm-base-green.XXXXXX") || unknown "$BRANCH" "mktemp failed"
 trap 'rm -f "$err"' EXIT
 
-FIELDS=databaseId,conclusion,url,workflowName,workflowDatabaseId,createdAt,headSha
+FIELDS=databaseId,conclusion,url,workflowName,workflowDatabaseId,createdAt,headSha,event
 runs=
 for event in push pull_request; do
   part=$(gh_in_clone run list --branch "$BRANCH" --event "$event" --status completed --limit "$RUN_LIMIT" \
@@ -148,7 +148,8 @@ head_push_pass_url() {  # <gating run JSON>
   part=$(gh_in_clone run list --branch "$BRANCH" --event push --commit "$head" --limit "$RUN_LIMIT" \
     --json "$FIELDS" 2>"$err") || return 1
   printf '%s' "$part" | jq -er --arg head "$head" --argjson failed "$1" '
-    select($failed.headSha != $head
+    select($failed.event == "push"
+      and $failed.headSha != $head
       and all(.[]; .conclusion == "success" or .conclusion == "skipped")
       and all(.[]; .workflowDatabaseId != $failed.workflowDatabaseId))
     | first(.[] | select(.conclusion == "success") | .url)' 2>/dev/null
