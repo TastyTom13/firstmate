@@ -395,6 +395,77 @@ EOF
   pass "an unreadable branch head leaves a red gating run standing, never green"
 }
 
+# write_path_filter_case <case_dir> records a push run of the path-filtered
+# workflow "Backup" that failed on old commit h1, then green push runs of the
+# other workflows on the branch head h2, where Backup did not run.
+write_path_filter_case() {
+  write_gh "$1"
+  echo h2 > "$1/head"
+  cat > "$1/runs.json" <<'EOF'
+[{"databaseId":3,"createdAt":"2026-12-31T00:00:00Z","conclusion":"success","url":"https://x/runs/3","workflowName":"CI","workflowDatabaseId":11,"event":"push","headSha":"h2"},
+ {"databaseId":2,"createdAt":"2026-12-31T00:00:00Z","conclusion":"success","url":"https://x/runs/2","workflowName":"Live check","workflowDatabaseId":22,"event":"push","headSha":"h2"},
+ {"databaseId":1,"createdAt":"2026-12-26T00:00:00Z","conclusion":"failure","url":"https://x/runs/1","workflowName":"Backup","workflowDatabaseId":33,"event":"push","headSha":"h1"}]
+EOF
+  printf '%s\n' '{"jobs":[]}' > "$1/jobs-1.json"
+}
+
+test_green_head_push_runs_clear_old_failure_of_another_workflow() {
+  local c out rc
+  c=$(make_case path-filter)
+  write_path_filter_case "$c"
+  out=$(run_check "$c" demo); rc=$?
+  [ "$rc" -eq 0 ] || fail "path filter: exit $rc, want 0 ($out)"
+  [ "$out" = "green dev https://x/runs/3" ] || fail "path filter: got '$out'"
+  pass "an old failed push run of a workflow that did not run on a fully green branch head does not keep the branch red"
+}
+
+test_pr_only_failure_keeps_old_failure() {
+  local c out rc
+  c=$(make_case pr-only)
+  write_path_filter_case "$c"
+  jq 'map(if .databaseId == 1 then .event = "pull_request" else . end)' \
+    "$c/runs.json" > "$c/runs.new" && mv "$c/runs.new" "$c/runs.json"
+  out=$(run_check "$c" demo); rc=$?
+  [ "$rc" -eq 1 ] || fail "pr-only: exit $rc, want 1 ($out)"
+  [ "$out" = "red dev https://x/runs/1 (jobs unread)" ] || fail "pr-only: got '$out'"
+  pass "an old failed pull-request-only workflow is not cleared by green push runs"
+}
+
+test_full_head_push_listing_keeps_old_failure() {
+  local c out rc
+  c=$(make_case full-head-list)
+  write_path_filter_case "$c"
+  jq 'map(if .databaseId == 1 then .createdAt = "2027-01-01T00:00:00Z" else . end)
+      + [{databaseId:4,createdAt:"2026-12-30T00:00:00Z",conclusion:"success",url:"https://x/runs/4",workflowName:"Extra 1",workflowDatabaseId:44,event:"push",headSha:"h2"},
+         {databaseId:5,createdAt:"2026-12-29T00:00:00Z",conclusion:"failure",url:"https://x/runs/5",workflowName:"Extra 2",workflowDatabaseId:55,event:"push",headSha:"h2"}]' \
+    "$c/runs.json" > "$c/runs.new" && mv "$c/runs.new" "$c/runs.json"
+  printf '%s\n' '{"jobs":[]}' > "$c/jobs-5.json"
+  out=$(FM_BASE_GREEN_RUN_LIMIT=3 run_check "$c" demo); rc=$?
+  [ "$rc" -eq 1 ] || fail "full head listing: exit $rc, want 1 ($out)"
+  [ "$out" = "red dev https://x/runs/1 (jobs unread)" ] || fail "full head listing: got '$out'"
+  pass "a full head push listing does not clear an old failure"
+}
+
+test_unproven_head_keeps_old_failure() {
+  local c out rc filter
+  c=$(make_case path-filter-unproven)
+  write_path_filter_case "$c"
+  cp "$c/runs.json" "$c/runs.ok"
+  # shellcheck disable=SC2016 # jq filters, not shell variables.
+  for filter in \
+    'map(if .databaseId == 2 then .conclusion = "" else . end)' \
+    'map(if .databaseId == 2 then .conclusion = "cancelled" else . end)' \
+    'map(if .headSha == "h2" then .event = "schedule" else . end)' \
+    'map(if .headSha == "h2" then .headSha = "h1" else . end)' \
+    '. + [.[2] + {databaseId: 4, headSha: "h2", conclusion: "skipped", createdAt: "2026-12-31T00:00:00Z"}]'; do
+    jq "$filter" "$c/runs.ok" > "$c/runs.json"
+    out=$(run_check "$c" demo); rc=$?
+    [ "$rc" -eq 1 ] || fail "unproven head: exit $rc, want 1 ($out) for $filter"
+    [ "$out" = "red dev https://x/runs/1 (jobs unread)" ] || fail "unproven head: got '$out' for $filter"
+  done
+  pass "the old failure stands while the branch head has an unfinished, cancelled, or no successful push run, or ran that workflow"
+}
+
 test_green
 test_red
 test_only_gating_events_decide
@@ -412,4 +483,8 @@ test_head_unreadable
 test_job_gone_from_green_head_run
 test_job_gone_but_head_run_unproven
 test_failed_run_on_head_commit_stands
+test_green_head_push_runs_clear_old_failure_of_another_workflow
+test_pr_only_failure_keeps_old_failure
+test_full_head_push_listing_keeps_old_failure
+test_unproven_head_keeps_old_failure
 test_session_start_lists_base_branches

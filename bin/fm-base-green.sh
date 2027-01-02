@@ -34,9 +34,17 @@
 # Otherwise, including when any of this cannot be read, the failed gating run
 # stands. A successful gating run is never replaced.
 #
+# Another workflow: a failed gating run on an older commit also stops counting
+# when the branch head's own push runs are all finished and passed (at least one
+# success, none other than success or skipped) and the failed workflow has no
+# push run there, as when a path filter left it out. It still counts while the
+# head has no push run, an unfinished, cancelled or failed one, any push run of
+# that workflow, or a full head push listing, and when the head or its runs cannot
+# be read.
+#
 # Red when any workflow's failed run (failure, timed_out, startup_failure, or
-# action_required) was not replaced; green when every workflow's run succeeded or
-# was replaced; unknown when no gating run remains (the project has no push or
+# action_required) still counts; green when every workflow's run succeeded, was
+# replaced or no longer counts; unknown when no gating run remains (the project has no push or
 # pull_request CI on that branch), gh is missing, or listing the gating runs
 # fails. Unknown is never reported as green, and green always comes from a run
 # that succeeded.
@@ -84,7 +92,7 @@ gh_in_clone() {
 err=$(mktemp "${TMPDIR:-/tmp}/fm-base-green.XXXXXX") || unknown "$BRANCH" "mktemp failed"
 trap 'rm -f "$err"' EXIT
 
-FIELDS=databaseId,conclusion,url,workflowName,workflowDatabaseId,createdAt,headSha
+FIELDS=databaseId,conclusion,url,workflowName,workflowDatabaseId,createdAt,headSha,event
 runs=
 for event in push pull_request; do
   part=$(gh_in_clone run list --branch "$BRANCH" --event "$event" --status completed --limit "$RUN_LIMIT" \
@@ -132,6 +140,23 @@ head_pass_url() {  # <gating run JSON> <its failed job names JSON>
   printf '%s\n' "${run#* }"
 }
 
+# Prints the URL of a green branch-head push run when a failed gating run belongs
+# to an older commit and to a workflow that did not run on the fully green head.
+head_push_pass_url() {  # <gating run JSON>
+  local head part
+  head=$(gh_in_clone api "repos/{owner}/{repo}/branches/$BRANCH" --jq .commit.sha 2>"$err") && [ -n "$head" ] || return 1
+  # No --status filter: an unfinished run must be seen.
+  part=$(gh_in_clone run list --branch "$BRANCH" --event push --commit "$head" --limit "$RUN_LIMIT" \
+    --json "$FIELDS" 2>"$err") || return 1
+  printf '%s' "$part" | jq -er --arg head "$head" --argjson failed "$1" --argjson limit "$RUN_LIMIT" '
+    select(length < $limit
+      and $failed.event == "push"
+      and $failed.headSha != $head
+      and all(.[]; .conclusion == "success" or .conclusion == "skipped")
+      and all(.[]; .workflowDatabaseId != $failed.workflowDatabaseId))
+    | first(.[] | select(.conclusion == "success") | .url)' 2>/dev/null
+}
+
 green_url=
 red=
 while IFS= read -r run; do
@@ -141,7 +166,7 @@ while IFS= read -r run; do
     *)
       failed=$(gh_in_clone run view "$id" --json jobs 2>"$err" | jq -c "$FAILED_JOBS" 2>/dev/null) && [ -n "$failed" ] \
         || failed='[]'
-      if pass_url=$(head_pass_url "$run" "$failed"); then
+      if pass_url=$(head_pass_url "$run" "$failed") || pass_url=$(head_push_pass_url "$run"); then
         url=$pass_url
       else
         names=$(printf '%s' "$failed" | jq -r 'join(", ")')
